@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import socket
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -12,8 +16,10 @@ from helpers import _tiny_png
 from test_pipeline import _scripted_client
 
 from temu_pod.reports import ReportStore
-from temu_pod.settings import SettingsStore
-from temu_pod.web.server import STATIC_DIR, ServerContext, create_server
+from temu_pod.settings import AppConfig, SettingsStore
+from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH
+from temu_pod.web.runner import BatchRunner
+from temu_pod.web.server import MAX_PATTERN_BYTES, STATIC_DIR, ServerContext, create_server
 
 
 @dataclass
@@ -24,17 +30,22 @@ class Web:
     reports: ReportStore
     settings: SettingsStore
     pattern_dir: Path
+    runner: BatchRunner
     tmp: Path
 
 
 @pytest.fixture
 def web(tmp_path):
+    reports = ReportStore(tmp_path / "r.db")
+    client_factory = lambda: _scripted_client([])  # noqa: E731
+    runner = BatchRunner(reports, client_factory)
     context = ServerContext(
-        reports=ReportStore(tmp_path / "r.db"),
+        reports=reports,
         settings=SettingsStore(tmp_path / "s.db"),
+        runner=runner,
         static_dir=STATIC_DIR,
         pattern_dir=tmp_path / "uploads",
-        client_factory=lambda: _scripted_client([]),
+        client_factory=client_factory,
     )
     httpd = create_server(port=0, context=context)
     thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
@@ -42,12 +53,14 @@ def web(tmp_path):
     try:
         yield Web(
             base=f"http://127.0.0.1:{httpd.server_address[1]}",
-            reports=context.reports,
+            reports=reports,
             settings=context.settings,
             pattern_dir=tmp_path / "uploads",
+            runner=runner,
             tmp=tmp_path,
         )
     finally:
+        runner.shutdown()
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
@@ -211,3 +224,264 @@ def test_responses_never_leak_tokens(web):
         text = httpx.get(f"{web.base}{path}").text
         assert "access_token" not in text
         assert "Bearer" not in text
+
+
+# ---- Task 7:写接口 ----
+
+
+def _poll_batch(base: str, batch_id: int, timeout_s: float = 20) -> dict:
+    deadline = time.monotonic() + timeout_s
+    detail: dict = {}
+    while time.monotonic() < deadline:
+        detail = httpx.get(f"{base}/api/runs/{batch_id}").json()
+        if detail["batch"]["status"] in ("DONE", "FAILED"):
+            return detail
+        time.sleep(0.05)
+    raise AssertionError(f"批次 {batch_id} 没在 {timeout_s}s 内跑完:{detail}")
+
+
+def test_upload_pattern_then_run(web):
+    png = _tiny_png(web.tmp / "图案 1.png").read_bytes()
+    name = httpx.post(
+        f"{web.base}/api/patterns", params={"filename": "图案 1.png"}, content=png
+    ).json()["name"]
+    assert name.endswith("图案 1.png")
+    assert ".." not in name and "/" not in name  # 只取 basename
+    assert (web.pattern_dir / name).is_file()  # 上传后保留,报告页要溯源
+
+    batch_id = httpx.post(
+        f"{web.base}/api/runs",
+        json={"goodsId": 96, "presetId": 1208, "baseTitle": "化妆包", "patterns": [name]},
+    ).json()["batchId"]
+
+    detail = _poll_batch(web.base, batch_id)
+    assert detail["batch"]["status"] == "DONE"
+    assert detail["items"][0]["phase"] in (PHASE_WAIT_PUBLISH, PHASE_SUCCESS)
+    assert detail["items"][0]["pictureNo"].startswith("TJ")
+
+
+def test_upload_rejects_wrong_suffix(web):
+    response = httpx.post(
+        f"{web.base}/api/patterns", params={"filename": "a.gif"}, content=b"x"
+    )
+    assert response.status_code == 400
+    assert not (web.pattern_dir / "a.gif").exists()
+
+
+def test_upload_rejects_oversize_without_writing(web):
+    response = httpx.post(
+        f"{web.base}/api/patterns",
+        params={"filename": "big.png"},
+        content=b"\x00" * (MAX_PATTERN_BYTES + 1),
+    )
+    assert response.status_code == 413
+    written = list(web.pattern_dir.glob("*")) if web.pattern_dir.exists() else []
+    assert written == []
+
+
+def test_upload_strips_directory_from_filename(web):
+    png = _tiny_png(web.tmp / "p.png").read_bytes()
+    name = httpx.post(
+        f"{web.base}/api/patterns",
+        params={"filename": "../../evil.png"},
+        content=png,
+    ).json()["name"]
+    assert name.endswith("evil.png")
+    assert (web.pattern_dir / name).resolve().parent == web.pattern_dir.resolve()
+
+
+def test_run_requires_fields(web):
+    for body in (
+        {},
+        {"goodsId": 96, "presetId": 1208, "baseTitle": "x"},  # 没图
+        {"goodsId": 96, "presetId": 1208, "baseTitle": "x", "patterns": []},
+        {"goodsId": 96, "presetId": 1208, "patterns": ["a.png"]},  # 没标题
+        {"goodsId": 96, "presetId": 1208, "baseTitle": "x", "patterns": ["nope.png"]},
+    ):
+        assert httpx.post(f"{web.base}/api/runs", json=body).status_code == 400, body
+
+
+def test_publish_requires_exact_confirm(web):
+    job_id = web.reports.create_job(96, 1208, "p.png")
+    web.reports.record(job_id, phase=PHASE_WAIT_PUBLISH, task_id=20562)
+
+    response = httpx.post(f"{web.base}/api/jobs/{job_id}/publish", json={"confirm": "yes"})
+    assert response.status_code == 400
+    assert web.reports.get_job(job_id)["phase"] == PHASE_WAIT_PUBLISH  # 什么都没发生
+
+
+def test_publish_refuses_job_not_waiting(web):
+    job_id = web.reports.create_job(96, 1208, "p.png")
+    web.reports.record(job_id, phase="MOCKUP", task_id=20562)
+    response = httpx.post(
+        f"{web.base}/api/jobs/{job_id}/publish", json={"confirm": "PUBLISH"}
+    )
+    assert response.status_code == 409
+
+
+def test_publish_refuses_already_success(web):
+    """与 CLI 一致:已成功的不重复发;网页端没有 --force 的入口。"""
+    job_id = web.reports.create_job(96, 1208, "p.png")
+    web.reports.record(job_id, phase=PHASE_SUCCESS, task_id=20562, spu_list="123")
+    response = httpx.post(
+        f"{web.base}/api/jobs/{job_id}/publish", json={"confirm": "PUBLISH"}
+    )
+    assert response.status_code == 409
+    assert "已经" in response.json()["error"]
+
+
+def test_publish_missing_job_is_404(web):
+    response = httpx.post(f"{web.base}/api/jobs/999/publish", json={"confirm": "PUBLISH"})
+    assert response.status_code == 404
+
+
+def test_publish_waiting_job_succeeds(web):
+    job_id = web.reports.create_job(96, 1208, "p.png")
+    web.reports.record(job_id, phase=PHASE_WAIT_PUBLISH, task_id=20562)
+
+    response = httpx.post(
+        f"{web.base}/api/jobs/{job_id}/publish", json={"confirm": "PUBLISH"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["job"]["phase"] == PHASE_SUCCESS
+    assert "54573174625" in body["job"]["spu_list"]
+
+
+def test_config_save_roundtrip(web):
+    payload = {
+        "title": {"prefix": "【JIT】", "suffix": "", "blockedWords": ["测试"]},
+        "categories": [
+            {"key": "地垫", "goodsId": 96, "presetId": 1208, "storeIds": [1216], "skuIds": [330]}
+        ],
+    }
+    response = httpx.put(f"{web.base}/api/config", json=payload)
+    assert response.status_code == 200
+    assert response.json()["title"]["blockedWords"] == ["测试"]
+
+    again = httpx.get(f"{web.base}/api/config").json()
+    assert again["categories"][0]["skuIds"] == [330]
+
+
+def test_config_save_rejects_duplicate_goods(web):
+    payload = {
+        "categories": [
+            {"key": "A", "goodsId": 96, "presetId": 1208},
+            {"key": "B", "goodsId": 96, "presetId": 1209},
+        ]
+    }
+    response = httpx.put(f"{web.base}/api/config", json=payload)
+    assert response.status_code == 400
+    assert "goodsId 96" in response.json()["error"]
+    assert httpx.get(f"{web.base}/api/config").json()["categories"] == []
+
+
+def test_rejected_write_does_not_poison_connection(web):
+    """403 时 body 还没被读。若服务端保持连接,残留字节会被当成下一个请求。"""
+    host, port = urlparse(web.base).hostname, urlparse(web.base).port
+    body = json.dumps({"title": {"prefix": "x"}}).encode()
+    rejected = (
+        b"POST /api/config HTTP/1.1\r\n"
+        + f"Host: {host}:{port}\r\n".encode()
+        + b"Origin: https://evil.example\r\n"
+        + b"Content-Type: application/json\r\n"
+        + f"Content-Length: {len(body)}\r\n\r\n".encode()
+        + body
+    )
+    follow_up = (
+        f"GET /api/config HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
+    ).encode()
+    # 两个请求一次发出去(流水线),看服务端回几个响应
+    with socket.create_connection((host, port), timeout=5) as sock:
+        sock.sendall(rejected + follow_up)
+        chunks = []
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    responses = b"".join(chunks)
+    assert responses.count(b"HTTP/1.1 ") == 1  # 只有 403 那条;没有拿残留字节拼出的假请求
+    assert b" 403 " in responses.split(b"\r\n", 1)[0]
+
+
+def test_origin_gate_covers_put(web):
+    response = httpx.put(
+        f"{web.base}/api/config",
+        json={},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert response.status_code == 403
+
+
+def test_batch_detail_via_runs_alias_is_404(web):
+    """只开一个入口,避免两套语义。"""
+    assert httpx.get(f"{web.base}/api/runs/999").status_code == 404
+
+
+def test_run_uses_saved_config_for_title_and_sku(tmp_path):
+    """网页发起批次不重复传前缀/违禁词/仓库,一律用配置中心里的值。"""
+    seen: dict = {}
+    client_factory = lambda: _scripted_client([], on_title=lambda body: seen.update(body))  # noqa: E731
+    reports = ReportStore(tmp_path / "r.db")
+    runner = BatchRunner(reports, client_factory)
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        runner=runner,
+        static_dir=STATIC_DIR,
+        pattern_dir=tmp_path / "uploads",
+        client_factory=client_factory,
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        context.settings.save(
+            AppConfig.from_dict(
+                {
+                    "title": {"prefix": "【JIT】", "suffix": "", "blockedWords": ["促销"]},
+                    "categories": [
+                        {
+                            "key": "化妆包",
+                            "goodsId": 96,
+                            "presetId": 1208,
+                            "storeIds": [1216],
+                            "skuIds": [330],
+                        }
+                    ],
+                }
+            )
+        )
+        name = httpx.post(
+            f"{base}/api/patterns",
+            params={"filename": "p.png"},
+            content=_tiny_png(tmp_path / "p.png").read_bytes(),
+        ).json()["name"]
+        batch_id = httpx.post(
+            f"{base}/api/runs",
+            json={"goodsId": 96, "presetId": 1208, "baseTitle": "x", "patterns": [name]},
+        ).json()["batchId"]
+        _poll_batch(base, batch_id)
+        assert seen["titlePrefix"] == "【JIT】"
+        assert seen["blockedWords"] == ["促销"]
+    finally:
+        runner.shutdown()
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_runner_shutdown_finishes_queued_batch(tmp_path):
+    """关服务不能让正在跑的批次半途停下,批次状态必须落地。"""
+    reports = ReportStore(tmp_path / "r.db")
+    runner = BatchRunner(reports, lambda: _scripted_client([]))
+    try:
+        pattern = _tiny_png(tmp_path / "p.png")
+        batch_id = runner.submit(
+            goods_id=96, preset_id=1208, base_title="x", pattern_paths=[pattern]
+        )
+    finally:
+        runner.shutdown(timeout=30)
+    assert reports.get_batch(batch_id)["status"] == "DONE"

@@ -53,12 +53,19 @@ def run_batch(
     blocked_words: list[str] | None = None,
     sku_ids: tuple[int, ...] | None = None,
     on_item: Callable[[BatchItem], None] | None = None,
+    batch_id: int | None = None,
 ) -> BatchResult:
-    """串行跑完所有图案。单件失败只记录,不中断批次。"""
+    """串行跑完所有图案。单件失败只记录,不中断批次。
+
+    batch_id:网页端会先建批次(好在提交后立刻把 id 返给前端轮询),这里复用。
+    """
     if not pattern_paths:
         raise CnError(0, "至少要有一张印花图")
 
-    batch_id = reports.create_batch(goods_id, preset_id, base_title, total=len(pattern_paths))
+    if batch_id is None:
+        batch_id = reports.create_batch(
+            goods_id, preset_id, base_title, total=len(pattern_paths)
+        )
     reports.update_batch(batch_id, status="RUNNING")
 
     items: list[BatchItem] = []

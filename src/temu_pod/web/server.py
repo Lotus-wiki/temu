@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,16 +19,25 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from temu_pod.cn_client import CnError
+from temu_pod.gallery import ALLOWED_SUFFIXES
+from temu_pod.pipeline import publish_and_wait
+from temu_pod.settings import AppConfig, validate_config
+from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH, derive_phase
 
 STATIC_DIR = Path(__file__).parent / "static"
 
 MAX_JSON_BYTES = 1024 * 1024
+# 传输层硬上限;业务上限(10MB)与图库一致,在读完后校验,先挡住大包再谈格式
 MAX_PATTERN_BYTES = 12 * 1024 * 1024
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 # 白名单查表,不做任何路径拼接,天然挡住 ../ 之类的遍历
 STATIC_FILES = {"app.js", "app.css", "favicon.svg"}
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
+
+# 发布确认串:网页端要求 body 里精确等于它,防止误点/误拼请求
+PUBLISH_CONFIRM = "PUBLISH"
 
 
 @dataclass
@@ -65,6 +75,9 @@ def _job_summary(job: dict, reports: Any) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "temu-pod"
+    # HTTP/1.1 才支持连接复用(前端 2s 轮询不必每次握手);所有响应都带 Content-Length,
+    # 而错误路径会主动 close_connection,不留未消费的 body 给下一个请求。
+    protocol_version = "HTTP/1.1"
     context: ServerContext  # 由 create_server 注入
 
     # ---- 基础设施 ----
@@ -101,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:
             raise _ApiError(HTTPStatus.BAD_REQUEST, "Content-Length 不合法")
         if length > limit:
+            # 没有读完 body,这条连接不能再来下一个请求了
+            self.close_connection = True
             raise _ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "请求体过大")
         return self.rfile.read(length) if length else b""
 
@@ -154,12 +169,18 @@ class Handler(BaseHTTPRequestHandler):
             handler, params = route
             handler(self, params, query)
         except _ApiError as exc:
-            self._send_error_json(exc.status, exc.message)
+            self._fail(method, exc.status, exc.message)
         except CnError as exc:
             # 平台侧失败原样带出 message,方便页面上看到原因
-            self._send_error_json(HTTPStatus.BAD_GATEWAY, str(exc))
+            self._fail(method, HTTPStatus.BAD_GATEWAY, str(exc))
         except Exception as exc:  # 兜底:不能让单个请求把服务打挂
-            self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, f"服务内部错误:{exc}")
+            self._fail(method, HTTPStatus.INTERNAL_SERVER_ERROR, f"服务内部错误:{exc}")
+
+    def _fail(self, method: str, status: int, message: str) -> None:
+        # 写请求可能还没消费完 body(校验在解析前失败),同连接再来请求会读到残留字节
+        if method != "GET":
+            self.close_connection = True
+        self._send_error_json(status, message)
 
     # ---- 只读接口 ----
 
@@ -238,6 +259,186 @@ class Handler(BaseHTTPRequestHandler):
             }
         )
 
+    def _get_run(self, params: dict, query: dict) -> None:
+        batch_id = int(params["id"])
+        batch = self.context.reports.get_batch(batch_id)
+        if batch is None:
+            raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到批次 {batch_id}")
+        self._send_json(
+            {
+                "batch": batch,
+                "items": [
+                    _run_item(job)
+                    for job in self.context.reports.list_jobs_of_batch(batch_id)
+                ],
+            }
+        )
+
+    # ---- 写接口 ----
+
+    def _put_config(self, params: dict, query: dict) -> None:
+        config = AppConfig.from_dict(self._read_json())
+        problems = validate_config(config)
+        if problems:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
+        self.context.settings.save(config)
+        self._send_json(config.to_dict())
+
+    def _post_patterns(self, params: dict, query: dict) -> None:
+        """原始字节直传。不用 multipart:`cgi` 在 3.13 已移除,也没必要。"""
+        filename = (query.get("filename") or [""])[0]
+        base = _basename(filename)
+        if not base:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "缺少文件名")
+        if Path(base).suffix.lower() not in ALLOWED_SUFFIXES:
+            raise _ApiError(
+                HTTPStatus.BAD_REQUEST, "印花图仅支持 jpg、jpeg、png 格式"
+            )
+
+        body = self._read_body(MAX_PATTERN_BYTES)
+        if not body:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "文件内容为空")
+        if len(body) > MAX_UPLOAD_BYTES:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "印花图不能超过 10MB")
+
+        pattern_dir = self.context.pattern_dir or Path(".")
+        pattern_dir.mkdir(parents=True, exist_ok=True)
+        stored = f"{uuid.uuid4().hex[:8]}-{base}"
+        (pattern_dir / stored).write_bytes(body)
+        self._send_json({"name": stored})
+
+    def _post_runs(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        goods_id = _positive_int(body.get("goodsId"), "goodsId")
+        preset_id = _positive_int(body.get("presetId"), "presetId")
+        base_title = body.get("baseTitle")
+        if not isinstance(base_title, str) or not base_title.strip():
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "baseTitle 不能为空")
+
+        raw_patterns = body.get("patterns")
+        if not isinstance(raw_patterns, list) or not raw_patterns:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "至少要有一张印花图")
+
+        pattern_dir = self.context.pattern_dir or Path(".")
+        paths: list[Path] = []
+        for item in raw_patterns:
+            name = item if isinstance(item, str) else ""
+            # 只接受本服务自己存的文件名,不允许任何路径成分
+            if not name or _basename(name) != name:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, f"印花图文件名不合法:{item!r}")
+            path = (pattern_dir / name).resolve()
+            if path.parent != pattern_dir.resolve() or not path.is_file():
+                raise _ApiError(HTTPStatus.BAD_REQUEST, f"找不到已上传的印花图:{name}")
+            paths.append(path)
+
+        if self.context.runner is None:
+            raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "批次执行器未启动")
+
+        config = self.context.settings.load()
+        category = config.category_for(goods_id)
+        store_ids = _int_tuple(body.get("storeIds"))
+        if store_ids is None and category is not None and category.store_ids:
+            store_ids = category.store_ids
+
+        batch_id = self.context.runner.submit(
+            goods_id=goods_id,
+            preset_id=preset_id,
+            base_title=base_title.strip(),
+            pattern_paths=paths,
+            store_ids=store_ids,
+            title_prefix=config.title.prefix,
+            title_suffix=config.title.suffix,
+            blocked_words=config.title.blocked_words,
+            sku_ids=config.sku_ids_for(goods_id),
+        )
+        self._send_json({"batchId": batch_id})
+
+    def _post_publish(self, params: dict, query: dict) -> None:
+        job_id = int(params["id"])
+        body = self._read_json()
+        if body.get("confirm") != PUBLISH_CONFIRM:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, f'发布需要 body 里 confirm="{PUBLISH_CONFIRM}"')
+
+        job = self.context.reports.get_job(job_id)
+        if job is None:
+            raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到 job {job_id}")
+        if not job.get("task_id"):
+            raise _ApiError(HTTPStatus.CONFLICT, f"job {job_id} 还没有 taskId,不能发布")
+        if job.get("phase") == PHASE_SUCCESS:
+            raise _ApiError(
+                HTTPStatus.CONFLICT,
+                f"job {job_id} 已经上架成功(SPU {job.get('spu_list') or '-'}),不会重复发布",
+            )
+        if job.get("phase") != PHASE_WAIT_PUBLISH:
+            raise _ApiError(
+                HTTPStatus.CONFLICT,
+                f"job {job_id} 当前阶段是 {job.get('phase') or '未知'},还没到待发布",
+            )
+
+        client = self.context.make_client()
+        try:
+            # 本地 phase 可能陈旧,发布前按平台真实状态再拦一次
+            live = client.get_task_page(task_id=job["task_id"])
+            live_phase = derive_phase(live[0]) if live else None
+            if live_phase == PHASE_SUCCESS:
+                raise _ApiError(
+                    HTTPStatus.CONFLICT,
+                    f"job {job_id} 在平台上已经上架成功,不会重复发布",
+                )
+            try:
+                publish_and_wait(
+                    client, self.context.reports, job_id=job_id, task_id=job["task_id"]
+                )
+            except CnError as exc:
+                self.context.reports.record(job_id, error=str(exc))
+                raise _ApiError(HTTPStatus.BAD_GATEWAY, f"发布失败:{exc}") from None
+        finally:
+            client.close()
+
+        self._send_json({"job": self.context.reports.get_job(job_id)})
+
+
+def _run_item(job: dict) -> dict:
+    return {
+        "jobId": job["id"],
+        "pattern": Path(job.get("pattern_path") or "").name,
+        "phase": job.get("phase"),
+        "error": job.get("error"),
+        "pictureNo": job.get("picture_no"),
+        "spu": job.get("spu_list"),
+        "taskId": job.get("task_id"),
+    }
+
+
+def _basename(name: str) -> str:
+    """Windows 和 POSIX 的分隔符都要切,不能只信 Path()."""
+    return re.split(r"[\\/]", name)[-1].strip()
+
+
+def _positive_int(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise _ApiError(HTTPStatus.BAD_REQUEST, f"{field} 必须是正整数")
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise _ApiError(HTTPStatus.BAD_REQUEST, f"{field} 必须是正整数") from None
+    if number <= 0:
+        raise _ApiError(HTTPStatus.BAD_REQUEST, f"{field} 必须是正整数")
+    return number
+
+
+def _int_tuple(value: Any) -> tuple[int, ...] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise _ApiError(HTTPStatus.BAD_REQUEST, "storeIds 必须是数组")
+    out: list[int] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, f"storeIds 里有不合法的 id:{item!r}")
+        out.append(item)
+    return tuple(out) if out else None
+
 
 def _limit(query: dict, default: int = 20) -> int:
     try:
@@ -266,6 +467,11 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/batches$"), "_get_batches"),
     ("GET", re.compile(r"^/api/batches/(?P<id>\d+)$"), "_get_batch"),
     ("GET", re.compile(r"^/api/goods/(?P<goods_id>\d+)/skus$"), "_get_goods_skus"),
+    ("GET", re.compile(r"^/api/runs/(?P<id>\d+)$"), "_get_run"),
+    ("PUT", re.compile(r"^/api/config$"), "_put_config"),
+    ("POST", re.compile(r"^/api/patterns$"), "_post_patterns"),
+    ("POST", re.compile(r"^/api/runs$"), "_post_runs"),
+    ("POST", re.compile(r"^/api/jobs/(?P<id>\d+)/publish$"), "_post_publish"),
 ]
 
 
