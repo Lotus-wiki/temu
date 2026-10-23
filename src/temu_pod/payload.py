@@ -128,19 +128,30 @@ def _image_dict(template_id: int, image: TemplateImageRef, sort_no: int) -> dict
     }
 
 
-def _template_images(template: MockupTemplateRef) -> list[dict]:
-    """CAROUSEL 截前 10 张并重排 sortNo,再原样接上全部 SKU_PREVIEW。"""
+def _template_images(
+    template: MockupTemplateRef, sku_value_ids: set[int] | None = None
+) -> list[dict]:
+    """CAROUSEL 截前 10 张并重排 sortNo,再原样接上 SKU_PREVIEW。
+
+    sku_value_ids 不为 None 时只保留绑定在被选 SKU 上的预览切片:SKU 被挑掉了,
+    指向它的预览图不能留着(会变成指向不存在规格的悬空引用)。
+    """
     carousel = [i for i in template.images if i.image_type == "CAROUSEL"][:MAX_CAROUSEL_PER_TEMPLATE]
     images = [
         _image_dict(template.template_id, image, index + 1) for index, image in enumerate(carousel)
     ]
     for image in template.images:
-        if image.image_type == "SKU_PREVIEW":
-            images.append(_image_dict(template.template_id, image, image.sort_no))
+        if image.image_type != "SKU_PREVIEW":
+            continue
+        if sku_value_ids is not None and image.goods_sku_spec_value_id not in sku_value_ids:
+            continue
+        images.append(_image_dict(template.template_id, image, image.sort_no))
     return images
 
 
-def build_mockup_templates(init: ShelfInit) -> list[dict]:
+def build_mockup_templates(
+    init: ShelfInit, sku_value_ids: set[int] | None = None
+) -> list[dict]:
     """模板对象 8 个键;模板级 previewUrl 固定空串。"""
     return [
         {
@@ -151,7 +162,7 @@ def build_mockup_templates(init: ShelfInit) -> list[dict]:
             "sourceTemplateId": template.source_template_id,
             "previewObjectKey": template.preview_object_key,
             "previewUrl": "",
-            "images": _template_images(template),
+            "images": _template_images(template, sku_value_ids),
         }
         for template in init.mockup_templates
     ]
@@ -266,12 +277,34 @@ def build_shipment(goods: GoodsDetail) -> dict:
 # ---------------- SKU ----------------
 
 
-def build_skus(preset: PresetDetail) -> list[dict]:
-    """SKU 图不走 skus[].images,提交时一律清空(事实 7)。"""
+def _sku_id(item: dict) -> int | None:
+    value = item.get("id")
+    if isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_skus(preset: PresetDetail, sku_ids: tuple[int, ...] | None = None) -> list[dict]:
+    """SKU 图不走 skus[].images,提交时一律清空(事实 7)。
+
+    sku_ids 为 None 表示不筛选,用平台全部 SKU;否则只保留选中的那几项,
+    并按入参顺序排列(前端勾选顺序 = 提交顺序)。
+    """
+    source = [
+        item for item in (preset.sku_snapshot or {}).get("skus") or [] if isinstance(item, dict)
+    ]
+    if sku_ids is not None:
+        wanted = {sku_id: index for index, sku_id in enumerate(sku_ids)}
+        source = sorted(
+            (item for item in source if _sku_id(item) in wanted),
+            key=lambda item: wanted.get(_sku_id(item), 0),
+        )
+
     skus = []
-    for item in (preset.sku_snapshot or {}).get("skus") or []:
-        if not isinstance(item, dict):
-            continue
+    for item in source:
         sku = _reorder(item, SKU_KEYS)
         sku["images"] = []
         sku["packageItems"] = [
@@ -308,6 +341,48 @@ def build_pattern_assign_mode(preset: PresetDetail) -> str:
     return "UNLIMITED" if mode == "UNLIMITED" else "LIMIT"
 
 
+def check_sku_subset(preset: PresetDetail, sku_ids: tuple[int, ...] | None) -> list[str]:
+    """校验 SKU 子集,返回问题清单。
+
+    空列表表示合法;None 不是问题(表示不筛选)。挑出来的子集必须非空:
+    一个 SKU 都没有的提交平台会拒,不如本地先说清。
+    """
+    if sku_ids is None:
+        return []
+    problems: list[str] = []
+    if not sku_ids:
+        problems.append("SKU 子集不能为空:要么不筛选,要么至少选一个")
+        return problems
+
+    available = {
+        _sku_id(item)
+        for item in (preset.sku_snapshot or {}).get("skus") or []
+        if isinstance(item, dict)
+    }
+    missing = [str(sku_id) for sku_id in sku_ids if sku_id not in available]
+    if missing:
+        problems.append("preset 里没有这些 SKU:" + "、".join(missing))
+    return problems
+
+
+def sku_value_ids_of(preset: PresetDetail, sku_ids: tuple[int, ...] | None) -> set[int] | None:
+    """被选 SKU 绑定的规格值 id 集合,用来同步过滤模板里的 SKU_PREVIEW 切片。"""
+    if sku_ids is None:
+        return None
+    wanted = set(sku_ids)
+    value_ids: set[int] = set()
+    for item in (preset.sku_snapshot or {}).get("skus") or []:
+        if not isinstance(item, dict) or _sku_id(item) not in wanted:
+            continue
+        for ref in item.get("specValueRefs") or []:
+            if not isinstance(ref, dict):
+                continue
+            value_id = ref.get("goodsSkuSpecValueId")
+            if isinstance(value_id, int) and not isinstance(value_id, bool):
+                value_ids.add(value_id)
+    return value_ids
+
+
 # ---------------- 完整提交体 ----------------
 
 
@@ -340,11 +415,15 @@ def build_submit_payload(
     titles: list[TitleRow],
     public_base_url: str,
     store_ids: list[int] | None = None,
+    sku_ids: tuple[int, ...] | None = None,
 ) -> dict:
-    """按 17 个顶层键的顺序组装提交体;模板与轮播共用同一份图片对象。"""
-    templates = build_mockup_templates(init)
+    """按 17 个顶层键的顺序组装提交体;模板与轮播共用同一份图片对象。
+
+    sku_ids 非 None 时只提交这些 SKU,并同步裁掉模板里指向其它 SKU 的预览切片。
+    """
+    templates = build_mockup_templates(init, sku_value_ids_of(preset, sku_ids))
     attributes = build_attributes(preset, public_base_url)
-    skus = build_skus(preset)
+    skus = build_skus(preset, sku_ids)
 
     payload = {
         "goodsId": init.goods.goods_id,

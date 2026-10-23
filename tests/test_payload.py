@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+from dataclasses import replace
 
 from helpers import FIXTURES, _fixture
 
@@ -28,6 +30,7 @@ from temu_pod.payload import (
     build_shipment,
     build_submit_payload,
     build_upload_materials,
+    check_sku_subset,
     validate_payload,
 )
 
@@ -230,6 +233,95 @@ def test_build_skus_clears_images_and_matches_golden():
     skus = build_skus(preset)
     assert all(s["images"] == [] for s in skus)
     assert skus == GOLDEN["skus"]
+
+
+def _extra_sku() -> dict:
+    """夹具只有 1 个 SKU;这里造第二个(真实数据里 8 个 SKU 是这个形状)。"""
+    return {
+        "id": 331,
+        "skuName": "30cmX20cm",
+        "specText": "30cmX20cm",
+        "supplyPrice": "9.9",
+        "length": "30",
+        "width": "20",
+        "height": "1",
+        "weight": "40",
+        "images": [],
+        "packageItems": [],
+        "specValues": {"尺码": "30cmX20cm"},
+        "specValueRefs": [
+            {
+                "specId": None,
+                "specName": "尺码",
+                "specValue": "30cmX20cm",
+                "bindingKey": "SPEC_DRAFT:SOURCE:111:265",
+                "parentSpecId": 3001,
+                "sourceSpecId": 111,
+                "goodsSkuSpecId": 111,
+                "sourceSpecValueId": 265,
+                "goodsSkuSpecValueId": 265,
+            }
+        ],
+        "skuImageBindingKeys": ["SPEC_DRAFT:SOURCE:111:265", "SPEC:111:265"],
+    }
+
+
+def _preset_with_extra_sku(preset, extra: dict):
+    snapshot = copy.deepcopy(preset.sku_snapshot)
+    snapshot["skus"] = [*snapshot.get("skus", []), extra]
+    return replace(preset, sku_snapshot=snapshot)
+
+
+def test_build_skus_none_keeps_everything():
+    """不筛选时必须与今天的行为完全一致。"""
+    preset = parse_preset_detail(_fixture("preset_detail.response.json")["data"])
+    assert build_skus(preset) == build_skus(preset, None)
+
+
+def test_build_skus_filters_to_subset():
+    preset = parse_preset_detail(_fixture("preset_detail.response.json")["data"])
+    assert [s["id"] for s in build_skus(preset, (330,))] == [330]
+
+
+def test_build_skus_keeps_selection_order():
+    preset = parse_preset_detail(_fixture("preset_detail.response.json")["data"])
+    two = _preset_with_extra_sku(preset, _extra_sku())
+    assert [s["id"] for s in build_skus(two, (331, 330))] == [331, 330]
+    assert [s["id"] for s in build_skus(two)] == [330, 331]
+
+
+def test_template_sku_preview_filtered_with_subset():
+    """挑掉的 SKU 不能留着指向它的预览切片。"""
+    init = parse_shelf_init(_fixture("shelf_init.response.json")["data"])
+    kept = build_mockup_templates(init, sku_value_ids={264})
+    previews = [i for t in kept for i in t["images"] if i["imageType"] == "SKU_PREVIEW"]
+    assert previews and all(i["goodsSkuSpecValueId"] == 264 for i in previews)
+
+    dropped = build_mockup_templates(init, sku_value_ids={999})
+    assert [i for t in dropped for i in t["images"] if i["imageType"] == "SKU_PREVIEW"] == []
+
+
+def test_check_sku_subset_reports_unknown_and_empty():
+    preset = parse_preset_detail(_fixture("preset_detail.response.json")["data"])
+    assert check_sku_subset(preset, None) == []
+    assert any("999" in p for p in check_sku_subset(preset, (999,)))
+    assert any("至少" in p for p in check_sku_subset(preset, ()))
+
+
+def test_submit_payload_with_subset_drops_other_previews():
+    preset = parse_preset_detail(_fixture("preset_detail.response.json")["data"])
+    two = _preset_with_extra_sku(preset, _extra_sku())
+    payload = build_submit_payload(
+        init=parse_shelf_init(_fixture("shelf_init.response.json")["data"]),
+        preset=two,
+        goods=parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+        pattern_images=[GalleryImage(1, "TJ1", "k.png", "p.png")],
+        titles=[TitleRow("TJ1", "标题", "", success=True)],
+        public_base_url="https://cdn.example",
+        sku_ids=(331,),
+    )
+    assert [sku["id"] for sku in payload["skus"]] == [331]
+    assert [sku["id"] for sku in payload["skuSpecs"]["skus"]] == [331]
 
 
 def test_build_sku_specs_matches_golden():

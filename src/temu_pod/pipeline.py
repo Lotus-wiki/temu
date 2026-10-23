@@ -7,7 +7,7 @@ from pathlib import Path
 
 from temu_pod.cn_client import CnClient, CnError
 from temu_pod.gallery import upload_patterns
-from temu_pod.payload import build_submit_payload, validate_payload
+from temu_pod.payload import build_submit_payload, check_sku_subset, validate_payload
 from temu_pod.reports import ReportStore
 from temu_pod.tasks import (
     PHASE_FAILED,
@@ -83,6 +83,10 @@ def run_one(
         preset = client.get_preset_detail(preset_id, goods_id)
         goods = client.get_goods_detail(goods_id)
 
+        subset_problems = check_sku_subset(preset, sku_ids)
+        if subset_problems:
+            raise CnError(0, "SKU 选择有误:" + "；".join(subset_problems))
+
         payload = build_submit_payload(
             init=init,
             preset=preset,
@@ -91,6 +95,7 @@ def run_one(
             titles=rows,
             public_base_url=init.pattern_image_public_base_url,
             store_ids=store_ids,
+            sku_ids=sku_ids,
         )
         payload_problems = validate_payload(payload)
         if payload_problems:

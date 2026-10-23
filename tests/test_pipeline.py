@@ -339,6 +339,38 @@ def test_cli_run_accepts_prefix_and_blocked_words(tmp_path, monkeypatch):
     assert seen["blockedWords"] == ["促销", "包邮"]
 
 
+def test_run_one_rejects_unknown_sku_id_before_submit(tmp_path):
+    """选错了 SKU 不能一路跑到提交才被平台拒。"""
+    calls: list[str] = []
+    client = _scripted_client(calls)
+    with pytest.raises(CnError) as exc:
+        run_one(
+            client,
+            ReportStore(tmp_path / "r.db"),
+            goods_id=96,
+            preset_id=1208,
+            pattern_paths=[_tiny_png(tmp_path / "p.png")],
+            base_title="x",
+            sku_ids=(999,),
+        )
+    assert "SKU" in str(exc.value)
+    assert not any("task/submit" in call for call in calls)  # 一个提交请求都没发
+
+
+def test_run_one_accepts_valid_sku_subset(tmp_path):
+    calls: list[str] = []
+    result = run_one(
+        _scripted_client(calls),
+        ReportStore(tmp_path / "r.db"),
+        goods_id=96,
+        preset_id=1208,
+        pattern_paths=[_tiny_png(tmp_path / "p.png")],
+        base_title="x",
+        sku_ids=(330,),
+    )
+    assert result.phase in (PHASE_WAIT_PUBLISH, PHASE_SUCCESS)
+
+
 def test_cli_run_prints_task_and_next_step(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client([]))
