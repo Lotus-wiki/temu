@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -45,8 +46,22 @@ class Tokens:
     refresh_expires_at: datetime | None = None
 
 
-def tokens_from_browser_json(data: dict) -> Tokens:
-    """解析浏览器 localStorage["taojin_auth"] 的内容(也接受 snake_case)。"""
+def tokens_from_browser_json(data: object) -> Tokens:
+    """解析浏览器 localStorage["taojin_auth"] 的内容(也接受 snake_case)。
+
+    DevTools 里 `localStorage.getItem(...)` 显示的是带引号的字符串,用户直接复制
+    粘贴会得到 JSON 字符串而非对象,这里先解一层。
+    """
+    # DevTools 里复制的值可能被套了不止一层引号,逐层解直到对象或失败
+    for _ in range(3):
+        if not isinstance(data, str):
+            break
+        try:
+            data = json.loads(data)
+        except ValueError as exc:
+            raise ValueError(f"token 文件不是合法 JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("token 文件内容必须是 JSON 对象")
     access = data.get("accessToken") or data.get("access_token") or ""
     refresh = data.get("refreshToken") or data.get("refresh_token") or ""
     if not access or not refresh:
@@ -167,10 +182,13 @@ class ShelfInit:
 
 
 def _parse_category(data: dict | None) -> CategoryRef | None:
-    if not isinstance(data, dict) or data.get("categoryId") is None:
+    if not isinstance(data, dict):
+        return None
+    category_id = _to_int(data.get("categoryId"))
+    if category_id is None:
         return None
     return CategoryRef(
-        category_id=int(data["categoryId"]),
+        category_id=category_id,
         name=str(data.get("categoryName") or ""),
         path=str(data.get("categoryPath") or ""),
         path_ids=str(data.get("categoryPathIds") or ""),
@@ -191,7 +209,7 @@ def _parse_template_image(data: dict) -> TemplateImageRef:
 
 def _parse_template(data: dict) -> MockupTemplateRef:
     return MockupTemplateRef(
-        template_id=int(data.get("templateId") or 0),
+        template_id=_to_int(data.get("templateId")) or 0,
         template_name=str(data.get("templateName") or ""),
         owner_type=str(data.get("ownerType") or ""),
         images=[_parse_template_image(i) for i in (data.get("images") or []) if isinstance(i, dict)],
@@ -236,15 +254,8 @@ def _parse_sku_config(data: dict | None) -> SkuConfig:
     )
 
 
-def _unwrap(data: dict) -> dict:
-    """兼容完整响应信封与内层 data 两种输入。"""
-    if isinstance(data, dict) and "code" in data and isinstance(data.get("data"), dict):
-        return data["data"]
-    return data
-
-
-def parse_shelf_init(raw: dict) -> ShelfInit:
-    data = _unwrap(raw)
+def parse_shelf_init(data: dict) -> ShelfInit:
+    """解析 shelf/init 的内层 data。信封由客户端负责拆,解析器不猜。"""
     goods_data = data.get("goods") or {}
     return ShelfInit(
         goods=Goods(
@@ -287,9 +298,10 @@ class PresetDetail:
     sku_count: int = 0
 
 
-def parse_preset_page(raw: dict) -> list[PresetSummary]:
-    data = _unwrap(raw)
-    records = data.get("records") if isinstance(data.get("records"), list) else data
+def parse_preset_page(data: dict) -> list[PresetSummary]:
+    records = data.get("records")
+    if not isinstance(records, list):
+        records = []
     return [
         PresetSummary(
             preset_id=_to_int(r.get("presetId")) or 0,
@@ -301,8 +313,7 @@ def parse_preset_page(raw: dict) -> list[PresetSummary]:
     ]
 
 
-def parse_preset_detail(raw: dict) -> PresetDetail:
-    data = _unwrap(raw)
+def parse_preset_detail(data: dict) -> PresetDetail:
     store_snapshot = data.get("storeSnapshot") or {}
     sku_snapshot = data.get("skuSnapshot") or {}
     skus = sku_snapshot.get("skus") if isinstance(sku_snapshot, dict) else None

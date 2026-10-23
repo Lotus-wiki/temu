@@ -9,7 +9,7 @@ from pathlib import Path
 
 from temu_pod.cn_client import CnClient, CnError
 from temu_pod.config import db_path
-from temu_pod.models import ShelfInit, Tokens, tokens_from_browser_json
+from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
 from temu_pod.store import Store
 
 _DEFAULT_ACCOUNT = "default"
@@ -44,7 +44,18 @@ def _cmd_login(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_shelf_init(init: ShelfInit, preset_id: int | None) -> None:
+def _print_preset_detail(detail: PresetDetail) -> None:
+    print(f"预设: {detail.preset_name} (presetId={detail.preset_id})")
+    print(f"  保存范围: {'、'.join(detail.save_scopes) or '-'}")
+    print(f"  店铺: {'、'.join(str(s) for s in detail.store_ids) or '-'}")
+    if detail.category is not None:
+        print(f"  类目: {detail.category.name} [{detail.category.category_id}]")
+    else:
+        print("  类目: -")
+    print(f"  SKU 数量: {detail.sku_count}")
+
+
+def _print_shelf_init(init: ShelfInit) -> None:
     print(f"商品: {init.goods.title} (goodsId={init.goods.goods_id})")
     if init.category is not None:
         print(f"类目: {init.category.name} [{init.category.category_id}] {init.category.path}")
@@ -77,20 +88,19 @@ def _print_shelf_init(init: ShelfInit, preset_id: int | None) -> None:
         print(f"  - {spec.spec_name}: {values}")
     print(f"SKU 数量: {len(init.sku.skus)}")
 
-    if preset_id is not None:
-        print(f"预设: presetId={preset_id}(详情待 Task 8 方法接入后展示)")
-
 
 def _cmd_goods(args: argparse.Namespace) -> int:
     client = _make_client()
     try:
         init = client.get_shelf_init(args.goods_id)
+        _print_shelf_init(init)
+        if args.preset_id is not None:
+            _print_preset_detail(client.get_preset_detail(args.preset_id, args.goods_id))
     except CnError as exc:
         print(f"查询失败: {exc}", file=sys.stderr)
         return 1
     finally:
         client.close()
-    _print_shelf_init(init, args.preset_id)
     return 0
 
 

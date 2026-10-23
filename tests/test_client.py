@@ -200,3 +200,101 @@ def test_get_preset_detail_passes_both_ids():
     assert detail.preset_id == 1208
     assert "presetId=1208" in requested["url"]
     assert "goodsId=96" in requested["url"]
+
+
+# ---- Final review fixes (client) ----
+
+
+def test_http_400_with_envelope_keeps_server_message_and_trace():
+    def handler(request):
+        return httpx.Response(
+            400,
+            json={"code": 40001, "message": "商品不存在或无权访问", "traceId": "trace-abc"},
+        )
+
+    with pytest.raises(CnError) as exc:
+        make_client(handler).request("GET", "/x")
+    assert exc.value.code == 40001
+    assert "商品不存在或无权访问" in exc.value.message
+    assert exc.value.trace_id == "trace-abc"
+
+
+def test_non_object_json_body_raises_cn_error():
+    def handler(request):
+        return httpx.Response(200, json=[1, 2, 3])
+
+    with pytest.raises(CnError) as exc:
+        make_client(handler).request("GET", "/x")
+    assert "非对象" in str(exc.value)
+
+
+def test_string_code_is_parsed_as_int():
+    def handler(request):
+        return httpx.Response(200, json={"code": "40001", "message": "boom"})
+
+    with pytest.raises(CnError) as exc:
+        make_client(handler).request("GET", "/x")
+    assert exc.value.code == 40001
+
+
+def test_string_zero_code_is_success():
+    def handler(request):
+        return httpx.Response(200, json={"code": "0", "data": {"ok": 1}})
+
+    assert make_client(handler).request("GET", "/x") == {"ok": 1}
+
+
+def test_401_after_successful_refresh_raises_auth_required():
+    def handler(request):
+        if request.url.path.endswith("/auth/refresh"):
+            return _ok({"accessToken": "new2", "refreshToken": "r3"})
+        return httpx.Response(401, json={"code": 401})
+
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("old", "r1"),
+    )
+    with pytest.raises(AuthRequired):
+        client.request("GET", "/x")
+
+
+def test_unauthenticated_get_401_raises_auth_required():
+    def handler(request):
+        return httpx.Response(401, json={"code": 401})
+
+    client = CnClient(http=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(AuthRequired):
+        client.request("GET", "/x")
+
+
+def test_refresh_response_without_expiry_does_not_cause_storm():
+    refresh_calls = {"n": 0}
+
+    def handler(request):
+        if request.url.path.endswith("/auth/refresh"):
+            refresh_calls["n"] += 1
+            return _ok({"accessToken": "fresh", "refreshToken": "r2"})  # 不带到期时间
+        return _ok({})
+
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("stale", "r1", datetime.now(timezone.utc) - timedelta(minutes=1), None),
+    )
+    for _ in range(4):
+        client.request("GET", "/x")
+    assert refresh_calls["n"] == 1
+
+
+def test_refresh_returning_code_500_raises_auth_required():
+    def handler(request):
+        if request.url.path.endswith("/auth/refresh"):
+            return httpx.Response(200, json={"code": 500, "message": "boom"})
+        return httpx.Response(401, json={"code": 401})
+
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("old", "r1"),
+    )
+    with pytest.raises(AuthRequired) as exc:
+        client.request("GET", "/x")
+    assert "boom" in str(exc.value)

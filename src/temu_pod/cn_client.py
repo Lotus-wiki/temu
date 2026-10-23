@@ -39,6 +39,44 @@ class AuthRequired(CnError):
         super().__init__(401, message)
 
 
+def _parse_code(value: Any) -> int | None:
+    """信封里的 code 可能是数字也可能是字符串,统一转 int;转不了返回 None。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _error_from_response(response: httpx.Response) -> CnError:
+    """HTTP >= 400 时尽量保留服务端信封里的 code/message/traceId。"""
+    payload: Any = None
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    code = response.status_code
+    message = f"HTTP {response.status_code}"
+    trace_id = None
+    if isinstance(payload, dict):
+        parsed = _parse_code(payload.get("code"))
+        if parsed is not None and parsed != 0:
+            code = parsed
+        if payload.get("message"):
+            message = str(payload["message"])
+        trace_id = payload.get("traceId")
+
+    if response.status_code == 401 or code == 401:
+        return AuthRequired(message)
+    return CnError(code, message, trace_id)
+
+
 class CnClient:
     def __init__(
         self,
@@ -106,17 +144,20 @@ class CnClient:
         )
 
         if response.status_code >= 400:
-            raise CnError(response.status_code, f"HTTP {response.status_code}")
+            raise _error_from_response(response)
 
         try:
             payload = response.json()
         except ValueError:
             raise CnError(response.status_code, "响应非 JSON") from None
 
-        code = payload.get("code")
+        if not isinstance(payload, dict):
+            raise CnError(response.status_code, "响应非对象,无法解析")
+
+        code = _parse_code(payload.get("code"))
         if code != 0:
             raise CnError(
-                int(code) if isinstance(code, int) else -1,
+                code if code is not None else -1,
                 str(payload.get("message") or "请求失败"),
                 payload.get("traceId"),
             )
@@ -140,12 +181,10 @@ class CnClient:
         new_tokens = Tokens(
             access_token=str(data.get("accessToken") or self._tokens.access_token),
             refresh_token=str(data.get("refreshToken") or self._tokens.refresh_token),
-            access_expires_at=parse_expiry(
-                data.get("accessTokenExpiresAt")
-            ) or self._tokens.access_expires_at,
-            refresh_expires_at=parse_expiry(
-                data.get("refreshTokenExpiresAt")
-            ) or self._tokens.refresh_expires_at,
+            # 服务端没给到期时间就置 None(视为未知),不能回退旧值 —— 旧值早已过期,
+            # 回退会让每个请求都触发一次续期。
+            access_expires_at=parse_expiry(data.get("accessTokenExpiresAt")),
+            refresh_expires_at=parse_expiry(data.get("refreshTokenExpiresAt")),
         )
         self._tokens = new_tokens
         if self._on_tokens is not None:

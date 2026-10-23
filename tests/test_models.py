@@ -57,7 +57,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _load(name):
-    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+    """返回响应信封的内层 data(解析器只认 data,信封归客户端)。"""
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))["data"]
 
 
 def test_parse_shelf_init_goods_and_store():
@@ -121,3 +122,47 @@ def test_parse_preset_detail_tolerates_nulls():
     assert detail.store_ids == []
     assert detail.category is None
     assert detail.sku_count == 0
+
+
+# ---- Final review fixes ----
+
+import json as _json
+
+
+def test_tokens_from_browser_json_accepts_quoted_json_string():
+    inner = _json.dumps({"accessToken": "a", "refreshToken": "r"})
+    quoted = _json.dumps(inner)  # DevTools 把字符串显示为带引号的文本
+    tokens = tokens_from_browser_json(quoted)
+    assert tokens.access_token == "a"
+    assert tokens.refresh_token == "r"
+
+
+@pytest.mark.parametrize("bad", ["[]", '"not json"', "[1,2]"])
+def test_tokens_from_browser_json_rejects_non_object(bad):
+    with pytest.raises(ValueError):
+        tokens_from_browser_json(bad)
+
+
+def test_parse_shelf_init_tolerates_bad_category_id():
+    parsed = parse_shelf_init({"goods": {"goodsId": 1}, "category": {"categoryId": ""}})
+    assert parsed.category is None
+
+
+def test_parse_shelf_init_tolerates_non_numeric_category_id():
+    parsed = parse_shelf_init({"goods": {"goodsId": 1}, "category": {"categoryId": "abc"}})
+    assert parsed.category is None
+
+
+def test_parse_shelf_init_tolerates_bad_template_id():
+    parsed = parse_shelf_init(
+        {"goods": {"goodsId": 1}, "mockupTemplates": [{"templateId": "T1", "templateName": "x"}]}
+    )
+    assert parsed.mockup_templates[0].template_id == 0
+    assert parsed.mockup_templates[0].template_name == "x"
+
+
+def test_parse_shelf_init_rejects_envelope_shaped_input():
+    """去掉 _unwrap 后,完整信封不应被静默当成数据(它会缺 goods,但不该丢字段)。"""
+    envelope = {"code": 0, "data": {"goods": {"goodsId": 99, "goodsTitle": "t"}}}
+    parsed = parse_shelf_init(envelope)
+    assert parsed.goods.goods_id == 0  # 信封不是数据;调用方必须传内层 data
