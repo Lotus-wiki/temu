@@ -268,3 +268,53 @@ def parse_shelf_init(raw: dict) -> ShelfInit:
         ],
         sku=_parse_sku_config(data.get("skuSpecs")),
     )
+
+
+@dataclass(frozen=True)
+class PresetSummary:
+    preset_id: int
+    preset_name: str
+    update_time: str | None = None
+
+
+@dataclass(frozen=True)
+class PresetDetail:
+    preset_id: int
+    preset_name: str
+    save_scopes: list[str] = field(default_factory=list)
+    store_ids: list[int] = field(default_factory=list)
+    category: CategoryRef | None = None
+    sku_count: int = 0
+
+
+def parse_preset_page(raw: dict) -> list[PresetSummary]:
+    data = _unwrap(raw)
+    records = data.get("records") if isinstance(data.get("records"), list) else data
+    return [
+        PresetSummary(
+            preset_id=_to_int(r.get("presetId")) or 0,
+            preset_name=str(r.get("presetName") or ""),
+            update_time=r.get("updateTime"),
+        )
+        for r in (records or [])
+        if isinstance(r, dict)
+    ]
+
+
+def parse_preset_detail(raw: dict) -> PresetDetail:
+    data = _unwrap(raw)
+    store_snapshot = data.get("storeSnapshot") or {}
+    sku_snapshot = data.get("skuSnapshot") or {}
+    skus = sku_snapshot.get("skus") if isinstance(sku_snapshot, dict) else None
+    return PresetDetail(
+        preset_id=_to_int(data.get("presetId")) or 0,
+        preset_name=str(data.get("presetName") or ""),
+        save_scopes=[str(s) for s in (data.get("saveScopes") or [])],
+        store_ids=[
+            sid
+            for sid in (_to_int(x) for x in (store_snapshot.get("storeIds") or []))
+            if sid is not None
+        ],
+        category=_parse_category(data.get("categorySnapshot")),
+        sku_count=len(skus) if isinstance(skus, list) else 0,
+    )

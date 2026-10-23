@@ -1,0 +1,583 @@
+{
+ "code": 0,
+ "message": "success",
+ "data": {
+  "presetId": 1208,
+  "presetName": "化妆包-罗尔尼1",
+  "saveScopes": [
+   "STORE",
+   "CATEGORY",
+   "ATTRIBUTE",
+   "SKU"
+  ],
+  "storeSnapshot": {
+   "stores": [
+    {
+     "storeId": 1216,
+     "storeName": "SolarTerms",
+     "platformId": 2,
+     "storeNickname": "SolarTerms"
+    }
+   ],
+   "storeIds": [
+    1216
+   ],
+   "patternAssignMode": "LIMIT"
+  },
+  "categorySnapshot": {
+   "source": "GOODS_CATEGORY",
+   "categoryId": 19669,
+   "originCode": "43000000000031",
+   "originName": "浙江省",
+   "platformId": 1,
+   "categoryName": "化妆包",
+   "categoryPath": "美容和个人护理/工具和配件/化妆袋和化妆包/化妆包",
+   "categoryPathIds": "18768/19503/19668/19669"
+  },
+  "mockupSnapshot": null,
+  "attributeSnapshot": {
+   "form": {
+    "craft": "热转印",
+    "shape": "",
+    "videos": [],
+    "brandId": null,
+    "editType": "",
+    "material": "涤纶",
+    "brandName": "",
+    "brandSource": "",
+    "packageType": "2",
+    "weightRange": "",
+    "materialType": "",
+    "packageShape": "1",
+    "shippingMode": "",
+    "coverMaterial": "涤纶",
+    "isCustomGoods": false,
+    "originCountry": "中国大陆",
+    "packageImages": [
+     {
+      "fileName": "达伦包装袋.png",
+      "objectKey": "v2/product/shelf-data/2026/09/02/2781be62-0bab-470e-ad2c-68b712171147.png",
+      "materialId": 2936
+     }
+    ],
+    "originProvince": "浙江省",
+    "textileMaterial": "涤纶",
+    "coverMaterialRatio": "100.00",
+    "customizedTechnologyType": null,
+    "customizedTechnologyFirstType": null,
+    "customizedTechnologyTwiceType": null
+   },
+   "craft": "热转印",
+   "material": "涤纶",
+   "attributes": [
+    {
+     "id": "temu-220826",
+     "pid": 65,
+     "vid": 0,
+     "sort": 0,
+     "refPid": 75,
+     "values": [],
+     "propName": "性别",
+     "required": false,
+     "inputType": 0,
+     "propValue": "",
+     "valueCode": "",
+     "valueText": "",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 65,
+     "controlType": 1,
+     "templatePid": 220826,
+     "attributeCode": "220826",
+     "attributeName": "性别",
+     "attributeValue": "",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-569789",
+     "pid": 1,
+     "vid": 26042,
+     "sort": 1,
+     "refPid": 12,
+     "values": [
+      {
+       "vid": 26042,
+       "sort": 0,
+       "propValue": "涤纶",
+       "valueCode": "26042",
+       "valueUnit": null,
+       "attributeValue": "涤纶",
+       "attributeValueId": 26042
+      }
+     ],
+     "propName": "材质",
+     "required": true,
+     "inputType": 0,
+     "propValue": "涤纶",
+     "valueCode": "26042",
+     "valueText": "涤纶",
+     "valueUnit": null,
+     "isRequired": 1,
+     "attributeId": 1,
+     "controlType": 1,
+     "templatePid": 569789,
+     "attributeCode": "569789",
+     "attributeName": "材质",
+     "attributeValue": "涤纶",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-1232585",
+     "pid": 13,
+     "vid": 0,
+     "sort": 3,
+     "refPid": 63,
+     "values": [],
+     "propName": "颜色",
+     "required": false,
+     "inputType": 0,
+     "propValue": "",
+     "valueCode": "",
+     "valueText": "",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 13,
+     "controlType": 1,
+     "templatePid": 1232585,
+     "attributeCode": "1232585",
+     "attributeName": "颜色",
+     "attributeValue": "",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-1232621",
+     "pid": 1437,
+     "vid": 0,
+     "sort": 4,
+     "refPid": 1919,
+     "values": [],
+     "propName": "印花类型",
+     "required": false,
+     "inputType": 0,
+     "propValue": "",
+     "valueCode": "",
+     "valueText": "",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 1437,
+     "controlType": 1,
+     "templatePid": 1232621,
+     "attributeCode": "1232621",
+     "attributeName": "印花类型",
+     "attributeValue": "",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-1265900",
+     "pid": 1891,
+     "vid": 0,
+     "sort": 5,
+     "refPid": 6227,
+     "values": [],
+     "propName": "系列线",
+     "required": false,
+     "inputType": 0,
+     "propValue": "",
+     "valueCode": "",
+     "valueText": "",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 1891,
+     "controlType": 1,
+     "templatePid": 1265900,
+     "attributeCode": "1265900",
+     "attributeName": "系列线",
+     "attributeValue": "",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-1997512",
+     "pid": 32,
+     "vid": 26625,
+     "sort": 6,
+     "refPid": 92,
+     "values": [
+      {
+       "vid": 26625,
+       "sort": 0,
+       "propValue": "拉链",
+       "valueCode": "26625",
+       "valueUnit": null,
+       "attributeValue": "拉链",
+       "attributeValueId": 26625
+      }
+     ],
+     "propName": "闭合方式",
+     "required": false,
+     "inputType": 0,
+     "propValue": "拉链",
+     "valueCode": "26625",
+     "valueText": "拉链",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 32,
+     "controlType": 1,
+     "templatePid": 1997512,
+     "attributeCode": "1997512",
+     "attributeName": "闭合方式",
+     "attributeValue": "拉链",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-2048391",
+     "pid": 3002,
+     "vid": 661669,
+     "sort": 7,
+     "refPid": 9564,
+     "values": [
+      {
+       "vid": 661669,
+       "sort": 0,
+       "propValue": "数码印花",
+       "valueCode": "661669",
+       "valueUnit": null,
+       "attributeValue": "数码印花",
+       "attributeValueId": 661669
+      }
+     ],
+     "propName": "印刷方式",
+     "required": false,
+     "inputType": 0,
+     "propValue": "数码印花",
+     "valueCode": "661669",
+     "valueText": "数码印花",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 3002,
+     "controlType": 1,
+     "templatePid": 2048391,
+     "attributeCode": "2048391",
+     "attributeName": "印刷方式",
+     "attributeValue": "数码印花",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-2048392",
+     "pid": 3046,
+     "vid": 661670,
+     "sort": 8,
+     "refPid": 9636,
+     "values": [
+      {
+       "vid": 661670,
+       "sort": 0,
+       "propValue": "内翻缝",
+       "valueCode": "661670",
+       "valueUnit": null,
+       "attributeValue": "内翻缝",
+       "attributeValueId": 661670
+      }
+     ],
+     "propName": "包面车缝工艺",
+     "required": false,
+     "inputType": 0,
+     "propValue": "内翻缝",
+     "valueCode": "661670",
+     "valueText": "内翻缝",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 3046,
+     "controlType": 1,
+     "templatePid": 2048392,
+     "attributeCode": "2048392",
+     "attributeName": "包面车缝工艺",
+     "attributeValue": "内翻缝",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-2048393",
+     "pid": 3088,
+     "vid": 661600,
+     "sort": 9,
+     "refPid": 9704,
+     "values": [
+      {
+       "vid": 661600,
+       "sort": 0,
+       "propValue": "单主仓开口拉链设计",
+       "valueCode": "661600",
+       "valueUnit": null,
+       "attributeValue": "单主仓开口拉链设计",
+       "attributeValueId": 661600
+      }
+     ],
+     "propName": "包体结构",
+     "required": false,
+     "inputType": 0,
+     "propValue": "单主仓开口拉链设计",
+     "valueCode": "661600",
+     "valueText": "单主仓开口拉链设计",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 3088,
+     "controlType": 1,
+     "templatePid": 2048393,
+     "attributeCode": "2048393",
+     "attributeName": "包体结构",
+     "attributeValue": "单主仓开口拉链设计",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-2061921",
+     "pid": 619,
+     "vid": 0,
+     "sort": 10,
+     "refPid": 266,
+     "values": [],
+     "propName": "面料类型",
+     "required": false,
+     "inputType": 0,
+     "propValue": "",
+     "valueCode": "",
+     "valueText": "",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 619,
+     "controlType": 1,
+     "templatePid": 2061921,
+     "attributeCode": "2061921",
+     "attributeName": "面料类型",
+     "attributeValue": "",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    },
+    {
+     "id": "temu-2072836",
+     "pid": 1425,
+     "vid": 0,
+     "sort": 11,
+     "refPid": 1561,
+     "values": [],
+     "propName": "供电方式",
+     "required": false,
+     "inputType": 0,
+     "propValue": "",
+     "valueText": "",
+     "valueUnit": null,
+     "isRequired": 0,
+     "attributeId": 1425,
+     "controlType": 1,
+     "templatePid": 2072836,
+     "attributeCode": "2072836",
+     "attributeName": "供电方式",
+     "attributeValue": "",
+     "valueExtendInfo": null,
+     "numberInputValue": ""
+    }
+   ],
+   "originCode": "43000000000031",
+   "originName": "浙江省",
+   "productSaleExtAttrReq": null,
+   "productOuterPackageReq": {
+    "packageType": 2,
+    "packageShape": 1
+   },
+   "customizedTechnologyReq": null,
+   "productOuterPackageText": {
+    "packageType": "软包装+软物",
+    "packageShape": "长方体"
+   },
+   "customizedTechnologyText": {
+    "firstType": "",
+    "twiceType": "",
+    "technologyType": "单一工艺"
+   }
+  },
+  "skuSnapshot": {
+   "skus": [
+    {
+     "id": 330,
+     "width": "15",
+     "height": "1",
+     "images": [
+      {
+       "key": "template-2000-OFFICIAL_TEMPLATE|SKU_PREVIEW|2961|3|v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+       "url": "",
+       "bizType": null,
+       "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+       "sceneCode": "MOCKUP_TEMPLATE_PREVIEW"
+      }
+     ],
+     "length": "20",
+     "weight": "28",
+     "barcode": "",
+     "skuCode": "",
+     "skuName": "22cmX15cm",
+     "codeType": 1,
+     "specText": "22cmX15cm",
+     "costPrice": "3",
+     "netWeight": "",
+     "salePrice": "",
+     "specValues": {
+      "尺码": "22cmX15cm"
+     },
+     "barcodeType": "EAN",
+     "isSensitive": 0,
+     "knifeLength": "",
+     "packageUnit": "件",
+     "packingList": [],
+     "skuCategory": "单品",
+     "sourceSkuId": 330,
+     "supplyPrice": "9.9",
+     "clientSkuKey": "SKU_DRAFT:SOURCE:330",
+     "packageItems": [
+      {
+       "quantity": "",
+       "accessory": ""
+      }
+     ],
+     "skuTotalUnit": 1,
+     "knifeTipAngle": "",
+     "specValueRefs": [
+      {
+       "specId": null,
+       "specName": "尺码",
+       "specValue": "22cmX15cm",
+       "bindingKey": "SPEC_DRAFT:SOURCE:111:264",
+       "parentSpecId": 3001,
+       "sourceSpecId": 111,
+       "goodsSkuSpecId": 111,
+       "sourceSpecValueId": 264,
+       "goodsSkuSpecValueId": 264
+      }
+     ],
+     "liquidCapacity": "",
+     "sensitiveTypes": [],
+     "batteryCapacity": "",
+     "packageListText": "",
+     "skuCategoryType": 1,
+     "skuCategoryUnit": 1,
+     "skuTotalQuantity": 1,
+     "sensitiveAttribute": "否",
+     "skuCategoryQuantity": 1,
+     "skuImageBindingKeys": [
+      "SPEC_DRAFT:SOURCE:111:264",
+      "SPEC:111:264"
+     ],
+     "packageTotalQuantity": "1"
+    }
+   ],
+   "skuSpecs": {
+    "skus": [
+     {
+      "id": 330,
+      "width": "15",
+      "height": "1",
+      "images": [
+       {
+        "key": "template-2000-OFFICIAL_TEMPLATE|SKU_PREVIEW|2961|3|v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+        "url": "",
+        "bizType": null,
+        "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+        "sceneCode": "MOCKUP_TEMPLATE_PREVIEW"
+       }
+      ],
+      "length": "20",
+      "weight": "28",
+      "barcode": "",
+      "skuCode": "",
+      "skuName": "22cmX15cm",
+      "codeType": 1,
+      "specText": "22cmX15cm",
+      "costPrice": "3",
+      "netWeight": "",
+      "salePrice": "",
+      "specValues": {
+       "尺码": "22cmX15cm"
+      },
+      "barcodeType": "EAN",
+      "isSensitive": 0,
+      "knifeLength": "",
+      "packageUnit": "件",
+      "packingList": [],
+      "skuCategory": "单品",
+      "sourceSkuId": 330,
+      "supplyPrice": "9.9",
+      "clientSkuKey": "SKU_DRAFT:SOURCE:330",
+      "packageItems": [
+       {
+        "quantity": "",
+        "accessory": ""
+       }
+      ],
+      "skuTotalUnit": 1,
+      "knifeTipAngle": "",
+      "specValueRefs": [
+       {
+        "specId": null,
+        "specName": "尺码",
+        "specValue": "22cmX15cm",
+        "bindingKey": "SPEC_DRAFT:SOURCE:111:264",
+        "parentSpecId": 3001,
+        "sourceSpecId": 111,
+        "goodsSkuSpecId": 111,
+        "sourceSpecValueId": 264,
+        "goodsSkuSpecValueId": 264
+       }
+      ],
+      "liquidCapacity": "",
+      "sensitiveTypes": [],
+      "batteryCapacity": "",
+      "packageListText": "",
+      "skuCategoryType": 1,
+      "skuCategoryUnit": 1,
+      "skuTotalQuantity": 1,
+      "sensitiveAttribute": "否",
+      "skuCategoryQuantity": 1,
+      "skuImageBindingKeys": [
+       "SPEC_DRAFT:SOURCE:111:264",
+       "SPEC:111:264"
+      ],
+      "packageTotalQuantity": "1"
+     }
+    ],
+    "sizeCharts": [],
+    "specColumns": [
+     "尺码"
+    ],
+    "sizeChartGroups": []
+   },
+   "specImages": [
+    {
+     "value": "22cmX15cm",
+     "column": "尺码",
+     "images": [
+      {
+       "key": "template-2000-OFFICIAL_TEMPLATE|SKU_PREVIEW|2961|3|v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+       "url": "",
+       "bizType": null,
+       "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+       "sceneCode": "MOCKUP_TEMPLATE_PREVIEW"
+      }
+     ],
+     "targetSpecKey": "尺码-22cmX15cm"
+    }
+   ],
+   "replacementImages": []
+  },
+  "updateTime": "2026-10-21 20:46:05"
+ },
+ "timestamp": "2026-10-23 11:22:31",
+ "traceId": "dba7549886474d298654a66008d82a26",
+ "failed": false,
+ "success": true
+}

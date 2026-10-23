@@ -1,0 +1,48 @@
+{
+ "code": 0,
+ "message": "success",
+ "data": {
+  "pageNo": 1,
+  "pageSize": 20,
+  "total": 2,
+  "records": [
+   {
+    "presetId": 1208,
+    "presetName": "化妆包-罗尔尼1",
+    "saveScopes": [
+     "STORE",
+     "CATEGORY",
+     "ATTRIBUTE",
+     "SKU"
+    ],
+    "storeSnapshot": null,
+    "categorySnapshot": null,
+    "mockupSnapshot": null,
+    "attributeSnapshot": null,
+    "skuSnapshot": null,
+    "updateTime": "2026-10-21 20:46:05"
+   },
+   {
+    "presetId": 1045,
+    "presetName": "化妆包-罗尔尼",
+    "saveScopes": [
+     "STORE",
+     "CATEGORY",
+     "ATTRIBUTE",
+     "SKU"
+    ],
+    "storeSnapshot": null,
+    "categorySnapshot": null,
+    "mockupSnapshot": null,
+    "attributeSnapshot": null,
+    "skuSnapshot": null,
+    "updateTime": "2026-10-11 14:56:32"
+   }
+  ],
+  "empty": false
+ },
+ "timestamp": "2026-10-23 11:22:28",
+ "traceId": "dfba5459a8764e7a99cea433017c5851",
+ "failed": false,
+ "success": true
+}

@@ -94,3 +94,30 @@ def test_parse_shelf_init_tolerates_missing_sections():
     assert parsed.mockup_templates == []
     assert parsed.sku.spec_columns == []
     assert parsed.category is None
+
+
+# ---- Task 7: preset 解析 ----
+
+from temu_pod.models import parse_preset_detail, parse_preset_page
+
+
+def test_parse_preset_page():
+    presets = parse_preset_page(_load("preset_page.response.json"))
+    assert presets
+    assert all(p.preset_id > 0 for p in presets)
+
+
+def test_parse_preset_detail():
+    detail = parse_preset_detail(_load("preset_detail.response.json"))
+    assert detail.preset_id == 1208
+    assert detail.save_scopes == ["STORE", "CATEGORY", "ATTRIBUTE", "SKU"]
+    assert detail.store_ids == [1216]
+    assert detail.category.category_id == 19669
+    assert detail.sku_count == 1
+
+
+def test_parse_preset_detail_tolerates_nulls():
+    detail = parse_preset_detail({"presetId": 1, "presetName": "x"})
+    assert detail.store_ids == []
+    assert detail.category is None
+    assert detail.sku_count == 0
