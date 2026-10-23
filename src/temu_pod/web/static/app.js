@@ -73,11 +73,18 @@ function showTab(name) {
 
 // ---- 上架:选图 ----
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
 function addFiles(fileList) {
   const allowed = /\.(png|jpe?g)$/i;
   for (const file of fileList) {
     if (!allowed.test(file.name)) {
       setStatus(`跳过不支持的格式:${file.name}`, "error");
+      continue;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      // 服务端也会拦,但先在前端说明,免得白传一遍
+      setStatus(`跳过超过 10MB 的图:${file.name}`, "error");
       continue;
     }
     const duplicate = state.files.some(
@@ -153,7 +160,10 @@ async function startRun() {
       }),
     });
     state.batchId = created.batchId;
-    state.skuGoodsId = null;
+    // 已经提交过的文件不该留在选择区,免得手一滑重复发一遍
+    state.files = [];
+    document.getElementById("files").value = "";
+    renderPicked();
     setStatus(`批次 ${created.batchId} 已提交,正在跑…`);
     startPolling();
   } catch (err) {

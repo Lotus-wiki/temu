@@ -1,7 +1,7 @@
 # temu-pod
 
-Temu 全托管 POD 自动上架系统的本地工具层。当前阶段:**命令行全链路**(计划一、二已完成),
-本地网页、配置中心与模板生产管线尚未开始。
+Temu 全托管 POD 自动上架系统的本地工具层。当前阶段:**命令行 + 本地网页**全链路,
+含配置中心(标题规则 / 品类映射 / SKU 子集)与串行批次;模板生产管线尚未开始。
 
 一次真实跑通的流程:
 
@@ -64,7 +64,24 @@ uv run python -m temu_pod run --goods-id 96 --preset-id 1208 \
 uv run python -m temu_pod status --job-id 1
 ```
 
-### 4. 发布(真实对外动作)
+### 4. 启动本地网页
+
+```bash
+uv run python -m temu_pod serve
+```
+
+打开 http://127.0.0.1:8765/ ,三个标签页:
+
+- **上架**:拖入多张图案 → 选品类 → 填基础标题 → 开始。每张图一条独立 job,
+  串行执行;单条失败只标记该条,不影响其它条。跑完的任务出现「发布」按钮,
+  点击时会弹确认框并显示 taskId。
+- **配置**:标题前缀(默认 `【JIT】`)、后缀、违禁词、品类映射,
+  以及**SKU 勾选面板**(拉取平台现有 SKU,勾子集发布;全不勾 = 发全部)。
+- **历史**:批次列表 → 每条 job 的阶段、图号、SPU、错误与事件时间线。
+
+服务只监听 `127.0.0.1`,写请求校验 Origin;页面不引用任何外网资源。
+
+### 5. 发布(真实对外动作)
 
 ```bash
 uv run python -m temu_pod publish --job-id 1 --confirm-publish
@@ -80,8 +97,10 @@ uv run python -m temu_pod publish --job-id 1 --confirm-publish
 | `login --token-json <文件>` | 导入浏览器导出的 token |
 | `goods <goodsId> [--preset-id]` | 只读:商品/预设/模板/SKU 概况 |
 | `run --goods-id --preset-id --pattern --base-title [--store-id]` | 上传、标题、提交,停在待发布 |
+| `batch --goods-id --preset-id --pattern --pattern ... --base-title` | 多张图串行,失败项跳过并继续 |
 | `publish --job-id [--confirm-publish] [--force]` | 真实发布并轮询到结束 |
 | `status [--job-id]` | 查看本地 job 与事件时间线 |
+| `serve [--port]` | 启动本地网页(默认 8765) |
 
 ## 数据目录
 
@@ -104,7 +123,10 @@ uv run pytest -v
 - 业务请求只访问 `https://taojinchuhai.cn/api`;不操作 Temu 前台/卖家中心。
 - **唯一例外**:图库上传的 OSS 预签名 PUT 打到 `taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com`,
   原样使用预签名 URL,**不带 `Authorization` 头或任何 token**。
-- 发布分两步:`run` 永远停在待发布,`publish` 需 `--confirm-publish`。首次实测中每次发布都要人工确认。
+- 发布分两步:`run` / 网页「开始」永远停在待发布;`publish` 需 `--confirm-publish`,
+  网页端要求 body 里 `confirm` 精确等于 `"PUBLISH"` 且必须先在弹框里点确定。
+  首次实测中每次发布都要人工确认。
+- 网页服务只绑 `127.0.0.1`,拒绝 `0.0.0.0`;写请求校验 `Origin`,外部网页发来的写操作一律 403。
 - token、抓包内容只存本地,不入库、不外发(`auth.json` / `*.har` 已在 `.gitignore`)。
 
 ## 目录结构
@@ -120,8 +142,14 @@ src/temu_pod/
   payload.py     # 提交载荷组装(纯函数)与校验
   tasks.py       # 任务阶段判定与轮询
   pipeline.py    # 单件编排:run_one / publish_and_wait
-  reports.py     # job 与事件落库
+  reports.py     # job、批次与事件落库
+  settings.py    # 本地配置:标题规则、品类映射、SKU 子集
+  batch.py       # 串行批次编排(单件失败不中断)
   cli.py         # 命令行入口
+  web/
+    server.py    # 本地 HTTP 服务(只读 + 写接口 + 本地安全闸)
+    runner.py    # 批次单工作线程执行器
+    static/      # index.html / app.js / app.css(原生 JS,无 CDN)
 tests/
   fixtures/      # 来自真实抓包的响应样本
 docs/superpowers/
