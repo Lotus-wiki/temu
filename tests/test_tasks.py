@@ -24,7 +24,7 @@ from temu_pod.tasks import (
 
 
 def _task_record(
-    *, total=2, mockup=0, publish_ok=0, failed=0, listing="PROCESSING", task_id=20562
+    *, total=2, mockup=0, publish_ok=0, failed=0, listing="PROCESSING", task_id=20562, content=""
 ):
     return TaskRecord(
         task_id=task_id,
@@ -37,12 +37,12 @@ def _task_record(
         failed_count=failed,
         listing_status=listing,
         tab_code="ALL",
-        content="",
+        content=content,
     )
 
 
 def _task_record_json(
-    *, total=2, mockup=0, publish_ok=0, failed=0, listing="PROCESSING", task_id=20562
+    *, total=2, mockup=0, publish_ok=0, failed=0, listing="PROCESSING", task_id=20562, content=""
 ):
     """轮询响应里是 JSON,所以这里给 dict 而不是数据类。"""
     return {
@@ -56,7 +56,7 @@ def _task_record_json(
         "failedCount": failed,
         "listingStatus": listing,
         "tabCode": "ALL",
-        "content": "",
+        "content": content,
     }
 
 
@@ -65,6 +65,8 @@ def _task_record_json(
     [
         (10, 3, 0, 0, "PROCESSING", PHASE_MOCKUP),
         (10, 10, 0, 0, "WAIT_PUBLISH", PHASE_WAIT_PUBLISH),
+        # 套图好了但既没标待上架、也没开始上架:仍按进行中处理,继续等
+        (10, 10, 0, 0, "PROCESSING", PHASE_PUBLISHING),
         (10, 10, 4, 0, "PROCESSING", PHASE_PUBLISHING),
         (10, 10, 10, 0, "SUCCESS", PHASE_SUCCESS),
         (10, 10, 8, 2, "PROCESSING", PHASE_FAILED),
@@ -148,7 +150,8 @@ def test_wait_for_mockup_polls_until_wait_publish():
     states = iter(
         [
             [_task_record_json(total=2, mockup=1)],
-            [_task_record_json(total=2, mockup=2, listing="WAIT_PUBLISH")],
+            # 真实 REVIEW_FIRST:套图完成后 listingStatus 仍是 PROCESSING,content 才是"待上架"
+            [_task_record_json(total=2, mockup=2, listing="PROCESSING", content="待上架")],
         ]
     )
 

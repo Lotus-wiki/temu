@@ -410,6 +410,8 @@ class TaskRecord:
     listing_status: str
     tab_code: str
     content: str = ""
+    publish_mode: str = ""
+    status: int = 0
 
 
 @dataclass(frozen=True)
@@ -507,6 +509,8 @@ def parse_task_page(data: dict) -> list[TaskRecord]:
             listing_status=str(r.get("listingStatus") or ""),
             tab_code=str(r.get("tabCode") or ""),
             content=str(r.get("content") or ""),
+            publish_mode=str(r.get("publishMode") or ""),
+            status=_to_int(r.get("status")) or 0,
         )
         for r in _as_list(records)
         if isinstance(r, dict)

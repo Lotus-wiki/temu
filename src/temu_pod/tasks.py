@@ -18,7 +18,12 @@ TERMINAL_PHASES = {PHASE_SUCCESS, PHASE_FAILED}
 
 
 def derive_phase(task: TaskRecord) -> str:
-    """与前端口径一致(ListingTaskView):SUCCESS > FAILED > WAIT_PUBLISH > PUBLISHING > MOCKUP。"""
+    """SUCCESS > FAILED > WAIT_PUBLISH > PUBLISHING > MOCKUP。
+
+    注意:REVIEW_FIRST 任务套图完成后,listingStatus 仍停在 PROCESSING(2026-10-23
+    实测),平台用 content="待上架" 表示可以发布。若只认 WAIT_PUBLISH,这类任务
+    永远等不到,run 会一直轮询到超时。
+    """
     total = task.total_count
     if total <= 0:
         return PHASE_UNKNOWN
@@ -33,12 +38,14 @@ def derive_phase(task: TaskRecord) -> str:
         return PHASE_FAILED
     if (
         mockup_done
-        and task.listing_status == "WAIT_PUBLISH"
+        # IMMEDIATE 任务:平台给 WAIT_PUBLISH
+        # REVIEW_FIRST 任务:listingStatus 一直是 PROCESSING,只把 content 置为"待上架"
+        and (task.listing_status == "WAIT_PUBLISH" or task.content == "待上架")
         and task.publish_success_count == 0
         and task.failed_count == 0
     ):
         return PHASE_WAIT_PUBLISH
-    if task.publish_success_count > 0 or task.failed_count > 0:
+    if task.publish_success_count > 0 or task.failed_count > 0 or mockup_done:
         return PHASE_PUBLISHING
     return PHASE_MOCKUP
 
