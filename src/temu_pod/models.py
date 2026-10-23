@@ -61,3 +61,210 @@ def tokens_from_browser_json(data: dict) -> Tokens:
             data.get("refreshTokenExpiresAt", data.get("refresh_expires_at"))
         ),
     )
+
+
+# ---------------- 只读业务模型 ----------------
+
+
+def _to_float(value: object) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_int(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass(frozen=True)
+class Goods:
+    goods_id: int
+    title: str
+    category_id: int | None = None
+    category_name: str | None = None
+
+
+@dataclass(frozen=True)
+class StoreRef:
+    store_id: int
+    store_name: str
+    platform_id: int | None = None
+
+
+@dataclass(frozen=True)
+class CategoryRef:
+    category_id: int
+    name: str
+    path: str
+    path_ids: str
+
+
+@dataclass(frozen=True)
+class TemplateImageRef:
+    image_type: str
+    slice_index: int
+    image_source: str
+    need_mockup: bool
+    sku_key: str | None = None
+    spec_name: str | None = None
+    spec_value: str | None = None
+
+
+@dataclass(frozen=True)
+class MockupTemplateRef:
+    template_id: int
+    template_name: str
+    owner_type: str
+    images: list[TemplateImageRef] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SkuValueRef:
+    id: int
+    spec_value: str
+
+
+@dataclass(frozen=True)
+class SkuSpecRef:
+    id: int
+    spec_name: str
+    values: list[SkuValueRef] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class SkuRef:
+    id: int
+    sku_name: str
+    supply_price: float | None = None
+    length: float | None = None
+    width: float | None = None
+    height: float | None = None
+    weight: float | None = None
+
+
+@dataclass(frozen=True)
+class SkuConfig:
+    spec_columns: list[str] = field(default_factory=list)
+    specs: list[SkuSpecRef] = field(default_factory=list)
+    skus: list[SkuRef] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ShelfInit:
+    goods: Goods
+    stores: list[StoreRef] = field(default_factory=list)
+    category: CategoryRef | None = None
+    mockup_templates: list[MockupTemplateRef] = field(default_factory=list)
+    sku: SkuConfig = field(default_factory=SkuConfig)
+
+
+def _parse_category(data: dict | None) -> CategoryRef | None:
+    if not isinstance(data, dict) or data.get("categoryId") is None:
+        return None
+    return CategoryRef(
+        category_id=int(data["categoryId"]),
+        name=str(data.get("categoryName") or ""),
+        path=str(data.get("categoryPath") or ""),
+        path_ids=str(data.get("categoryPathIds") or ""),
+    )
+
+
+def _parse_template_image(data: dict) -> TemplateImageRef:
+    return TemplateImageRef(
+        image_type=str(data.get("imageType") or ""),
+        slice_index=_to_int(data.get("sliceIndex")) or 0,
+        image_source=str(data.get("imageSource") or ""),
+        need_mockup=bool(data.get("needMockup")),
+        sku_key=data.get("skuKey"),
+        spec_name=data.get("specName"),
+        spec_value=data.get("specValue"),
+    )
+
+
+def _parse_template(data: dict) -> MockupTemplateRef:
+    return MockupTemplateRef(
+        template_id=int(data.get("templateId") or 0),
+        template_name=str(data.get("templateName") or ""),
+        owner_type=str(data.get("ownerType") or ""),
+        images=[_parse_template_image(i) for i in (data.get("images") or []) if isinstance(i, dict)],
+    )
+
+
+def _parse_sku_config(data: dict | None) -> SkuConfig:
+    if not isinstance(data, dict):
+        return SkuConfig()
+    specs = []
+    for spec in data.get("specs") or []:
+        if not isinstance(spec, dict):
+            continue
+        specs.append(
+            SkuSpecRef(
+                id=_to_int(spec.get("id")) or 0,
+                spec_name=str(spec.get("specName") or ""),
+                values=[
+                    SkuValueRef(id=_to_int(v.get("id")) or 0, spec_value=str(v.get("specValue") or ""))
+                    for v in (spec.get("values") or [])
+                    if isinstance(v, dict)
+                ],
+            )
+        )
+    skus = [
+        SkuRef(
+            id=_to_int(s.get("id")) or 0,
+            sku_name=str(s.get("skuName") or ""),
+            supply_price=_to_float(s.get("supplyPrice")),
+            length=_to_float(s.get("length")),
+            width=_to_float(s.get("width")),
+            height=_to_float(s.get("height")),
+            weight=_to_float(s.get("weight")),
+        )
+        for s in (data.get("skus") or [])
+        if isinstance(s, dict)
+    ]
+    return SkuConfig(
+        spec_columns=[str(c) for c in (data.get("specColumns") or [])],
+        specs=specs,
+        skus=skus,
+    )
+
+
+def _unwrap(data: dict) -> dict:
+    """兼容完整响应信封与内层 data 两种输入。"""
+    if isinstance(data, dict) and "code" in data and isinstance(data.get("data"), dict):
+        return data["data"]
+    return data
+
+
+def parse_shelf_init(raw: dict) -> ShelfInit:
+    data = _unwrap(raw)
+    goods_data = data.get("goods") or {}
+    return ShelfInit(
+        goods=Goods(
+            goods_id=_to_int(goods_data.get("goodsId")) or 0,
+            title=str(goods_data.get("goodsTitle") or ""),
+            category_id=_to_int(goods_data.get("categoryId")),
+            category_name=goods_data.get("categoryName"),
+        ),
+        stores=[
+            StoreRef(
+                store_id=_to_int(s.get("storeId")) or 0,
+                store_name=str(s.get("storeName") or ""),
+                platform_id=_to_int(s.get("platformId")),
+            )
+            for s in (data.get("stores") or [])
+            if isinstance(s, dict)
+        ],
+        category=_parse_category(data.get("category")),
+        mockup_templates=[
+            _parse_template(t) for t in (data.get("mockupTemplates") or []) if isinstance(t, dict)
+        ],
+        sku=_parse_sku_config(data.get("skuSpecs")),
+    )

@@ -1,0 +1,477 @@
+{
+ "code": 0,
+ "message": "success",
+ "data": {
+  "goods": {
+   "goodsId": 96,
+   "goodsTitle": "1PC  罗尔尼  化妆包",
+   "firstImageObjectKey": "v2/product/goods-image/2026/10/20/a0deb022-3f41-4327-9fde-c41e57f4dfad.jpg",
+   "categoryId": 161,
+   "categoryName": "化妆包"
+  },
+  "stores": [
+   {
+    "storeId": 1216,
+    "platformId": 2,
+    "storeName": "SolarTerms",
+    "storeNickname": "SolarTerms"
+   }
+  ],
+  "tutorialUrl": null,
+  "patternImagePublicBaseUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com",
+  "category": {
+   "platformId": 1,
+   "categoryId": 19669,
+   "categoryName": "化妆包",
+   "categoryPath": "美容和个人护理/工具和配件/化妆袋和化妆包/化妆包",
+   "categoryPathIds": "18768/19503/19668/19669",
+   "originName": "浙江省",
+   "originCode": "43000000000031",
+   "source": "GOODS_CATEGORY"
+  },
+  "mockupTemplates": [
+   {
+    "templateId": 2000,
+    "templateName": "罗尔尼化妆包",
+    "ownerType": "ADMIN",
+    "sourceTemplateId": null,
+    "previewObjectKey": "v2/mockup/template-preview/2026/10/21/e1532143-fc48-4de2-9d7f-dbefbc7bc9a5.png",
+    "previewSpecId": 111,
+    "previewSpecName": "尺码",
+    "sortNo": 0,
+    "images": [
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 1,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/90c90789-e5dc-413f-8b08-57ee1d4f9282.png",
+      "needMockup": true,
+      "sortNo": 1,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/90c90789-e5dc-413f-8b08-57ee1d4f9282.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 2,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/57bd1e33-de77-4140-89df-43ca191cf62d.png",
+      "needMockup": true,
+      "sortNo": 2,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/57bd1e33-de77-4140-89df-43ca191cf62d.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 3,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+      "needMockup": true,
+      "sortNo": 3,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 4,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/18240fb4-4eba-4338-a52f-df0412c84a88.png",
+      "needMockup": true,
+      "sortNo": 4,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/18240fb4-4eba-4338-a52f-df0412c84a88.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 5,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/ed9b6963-574e-48fb-b625-df02b50745ca.png",
+      "needMockup": true,
+      "sortNo": 5,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/ed9b6963-574e-48fb-b625-df02b50745ca.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 6,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/4fb562a9-de62-42a3-8049-a0dd1cacb0b2.png",
+      "needMockup": true,
+      "sortNo": 6,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/4fb562a9-de62-42a3-8049-a0dd1cacb0b2.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 7,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/59688fd1-d6d4-4977-b959-b693a032da33.png",
+      "needMockup": true,
+      "sortNo": 7,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/59688fd1-d6d4-4977-b959-b693a032da33.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "CAROUSEL",
+      "sliceIndex": 8,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/eefa33da-8aaf-4cf9-83ac-e697da4f7707.png",
+      "needMockup": true,
+      "sortNo": 8,
+      "skuKey": null,
+      "goodsSkuId": null,
+      "goodsSkuSpecId": null,
+      "goodsSkuSpecValueId": null,
+      "specName": null,
+      "specValue": null,
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/eefa33da-8aaf-4cf9-83ac-e697da4f7707.png"
+     },
+     {
+      "templateId": 2000,
+      "psdFileId": 2961,
+      "imageType": "SKU_PREVIEW",
+      "sliceIndex": 3,
+      "sourceObjectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+      "needMockup": true,
+      "sortNo": 0,
+      "skuKey": "SPEC:111:264",
+      "goodsSkuId": null,
+      "goodsSkuSpecId": 111,
+      "goodsSkuSpecValueId": 264,
+      "specName": "尺码",
+      "specValue": "22cmX15cm",
+      "imageSource": "OFFICIAL_TEMPLATE",
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png"
+     }
+    ]
+   }
+  ],
+  "attributes": {
+   "form": {
+    "originCountry": "中国大陆",
+    "originProvince": "浙江省",
+    "isCustomGoods": false,
+    "material": "涤纶",
+    "craft": "热转印",
+    "coverMaterial": "涤纶",
+    "coverMaterialRatio": "100.00",
+    "brandSource": null,
+    "brandId": null,
+    "brandName": null,
+    "packageImages": [],
+    "videos": []
+   },
+   "attributes": [
+    {
+     "id": 11796,
+     "goodsId": 96,
+     "platformId": 1,
+     "categoryId": 19669,
+     "attributeName": "外包装类型",
+     "attributeId": 900000007,
+     "attributeCode": "outerPackagingType",
+     "templatePid": null,
+     "controlType": 1,
+     "inputType": 0,
+     "isRequired": 1,
+     "required": true,
+     "sort": 0,
+     "values": [
+      {
+       "id": 11796,
+       "attributeValue": "软包装+软物",
+       "attributeValueId": 900000007,
+       "valueCode": "软包装+软物",
+       "propValue": "软包装+软物",
+       "valueUnit": null,
+       "numberInputValue": null,
+       "sort": 0
+      }
+     ]
+    },
+    {
+     "id": 11797,
+     "goodsId": 96,
+     "platformId": 1,
+     "categoryId": 19669,
+     "attributeName": "外包装形状",
+     "attributeId": 900000008,
+     "attributeCode": "outerPackagingShape",
+     "templatePid": null,
+     "controlType": 1,
+     "inputType": 0,
+     "isRequired": 1,
+     "required": true,
+     "sort": 0,
+     "values": [
+      {
+       "id": 11797,
+       "attributeValue": "长方体",
+       "attributeValueId": 900000008,
+       "valueCode": "长方体",
+       "propValue": "长方体",
+       "valueUnit": null,
+       "numberInputValue": null,
+       "sort": 0
+      }
+     ]
+    },
+    {
+     "id": 11792,
+     "goodsId": 96,
+     "platformId": 1,
+     "categoryId": 19669,
+     "attributeName": "材质",
+     "attributeId": 1,
+     "attributeCode": "569789",
+     "templatePid": 569789,
+     "controlType": 1,
+     "inputType": 0,
+     "isRequired": 1,
+     "required": true,
+     "sort": 1,
+     "values": [
+      {
+       "id": 11792,
+       "attributeValue": "涤纶",
+       "attributeValueId": 26042,
+       "valueCode": "26042",
+       "propValue": "涤纶",
+       "valueUnit": null,
+       "numberInputValue": null,
+       "sort": 0
+      }
+     ]
+    },
+    {
+     "id": 11793,
+     "goodsId": 96,
+     "platformId": 1,
+     "categoryId": 19669,
+     "attributeName": "印刷方式",
+     "attributeId": 3002,
+     "attributeCode": "2048391",
+     "templatePid": 2048391,
+     "controlType": 1,
+     "inputType": 0,
+     "isRequired": 0,
+     "required": false,
+     "sort": 7,
+     "values": [
+      {
+       "id": 11793,
+       "attributeValue": "数码印花",
+       "attributeValueId": 661669,
+       "valueCode": "661669",
+       "propValue": "数码印花",
+       "valueUnit": null,
+       "numberInputValue": null,
+       "sort": 0
+      }
+     ]
+    },
+    {
+     "id": 11794,
+     "goodsId": 96,
+     "platformId": 1,
+     "categoryId": 19669,
+     "attributeName": "包面车缝工艺",
+     "attributeId": 3046,
+     "attributeCode": "2048392",
+     "templatePid": 2048392,
+     "controlType": 1,
+     "inputType": 0,
+     "isRequired": 0,
+     "required": false,
+     "sort": 8,
+     "values": [
+      {
+       "id": 11794,
+       "attributeValue": "内翻缝",
+       "attributeValueId": 661670,
+       "valueCode": "661670",
+       "propValue": "内翻缝",
+       "valueUnit": null,
+       "numberInputValue": null,
+       "sort": 0
+      }
+     ]
+    },
+    {
+     "id": 11795,
+     "goodsId": 96,
+     "platformId": 1,
+     "categoryId": 19669,
+     "attributeName": "包体结构",
+     "attributeId": 3088,
+     "attributeCode": "2048393",
+     "templatePid": 2048393,
+     "controlType": 1,
+     "inputType": 0,
+     "isRequired": 0,
+     "required": false,
+     "sort": 9,
+     "values": [
+      {
+       "id": 11795,
+       "attributeValue": "单主仓开口拉链设计",
+       "attributeValueId": 661600,
+       "valueCode": "661600",
+       "propValue": "单主仓开口拉链设计",
+       "valueUnit": null,
+       "numberInputValue": null,
+       "sort": 0
+      }
+     ]
+    }
+   ],
+   "originName": "浙江省",
+   "material": "涤纶",
+   "craft": "热转印"
+  },
+  "skuSpecs": {
+   "specColumns": [
+    "尺码"
+   ],
+   "specs": [
+    {
+     "id": 111,
+     "specName": "尺码",
+     "specId": 3001,
+     "sizeType": null,
+     "sort": 0,
+     "values": [
+      {
+       "id": 264,
+       "goodsSkuSpecId": 111,
+       "specValue": "22cmX15cm",
+       "specValueId": null,
+       "sort": 0
+      }
+     ]
+    }
+   ],
+   "skus": [
+    {
+     "id": 330,
+     "skuName": "22cmX15cm",
+     "barcodeType": null,
+     "barcode": null,
+     "supplyPrice": 3.0,
+     "currency": "CNY",
+     "length": 20.0,
+     "width": 15.0,
+     "height": 1.0,
+     "weight": 28.0,
+     "netWeight": null,
+     "isSensitive": 0,
+     "sensitiveTypeCodes": null,
+     "sort": 0,
+     "specValues": [
+      {
+       "id": 4135,
+       "goodsSkuSpecId": 111,
+       "goodsSkuSpecValueId": 264,
+       "specName": "尺码",
+       "specValue": "22cmX15cm",
+       "parentSpecId": 3001,
+       "specId": null,
+       "sizeType": null,
+       "sort": 0
+      }
+     ]
+    }
+   ]
+  },
+  "uploadMaterials": [
+   {
+    "id": 2936,
+    "type": 0,
+    "materialTitle": "包装实拍图",
+    "mediaType": 0,
+    "fileId": null,
+    "objectKey": "v2/product/shelf-data/2026/09/02/2781be62-0bab-470e-ad2c-68b712171147.png",
+    "imageObjectKey": "v2/product/shelf-data/2026/09/02/2781be62-0bab-470e-ad2c-68b712171147.png",
+    "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/product/shelf-data/2026/09/02/2781be62-0bab-470e-ad2c-68b712171147.png",
+    "downloadUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/product/shelf-data/2026/09/02/2781be62-0bab-470e-ad2c-68b712171147.png",
+    "fileName": "达伦包装袋.png",
+    "mimeType": null,
+    "fileSize": 452158,
+    "width": null,
+    "height": null,
+    "sort": 0
+   },
+   {
+    "id": 2937,
+    "type": 6,
+    "materialTitle": "商品合规实拍图",
+    "mediaType": 0,
+    "fileId": null,
+    "objectKey": "v2/product/shelf-data/2026/09/02/c23271dc-d675-467e-ac95-7791c9ab14da.jpg",
+    "imageObjectKey": "v2/product/shelf-data/2026/09/02/c23271dc-d675-467e-ac95-7791c9ab14da.jpg",
+    "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/product/shelf-data/2026/09/02/c23271dc-d675-467e-ac95-7791c9ab14da.jpg",
+    "downloadUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/product/shelf-data/2026/09/02/c23271dc-d675-467e-ac95-7791c9ab14da.jpg",
+    "fileName": "标签贴图效果_留白版.jpg",
+    "mimeType": null,
+    "fileSize": 1446652,
+    "width": null,
+    "height": null,
+    "sort": 1
+   }
+  ]
+ },
+ "timestamp": "2026-10-23 11:22:25",
+ "traceId": "6ece74e008084073b711178f5c22f0ec",
+ "failed": false,
+ "success": true
+}

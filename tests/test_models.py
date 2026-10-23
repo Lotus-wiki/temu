@@ -44,3 +44,53 @@ def test_tokens_from_browser_json_snake_case():
 def test_tokens_from_browser_json_missing_token_raises():
     with pytest.raises(ValueError):
         tokens_from_browser_json({"accessToken": "", "refreshToken": "r"})
+
+
+# ---- Task 6: shelf/init 解析 ----
+
+import json
+from pathlib import Path
+
+from temu_pod.models import parse_shelf_init
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _load(name):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def test_parse_shelf_init_goods_and_store():
+    parsed = parse_shelf_init(_load("shelf_init.response.json"))
+    assert parsed.goods.goods_id == 96
+    assert parsed.goods.category_name == "化妆包"
+    assert parsed.stores[0].store_id == 1216
+
+
+def test_parse_shelf_init_templates():
+    parsed = parse_shelf_init(_load("shelf_init.response.json"))
+    assert len(parsed.mockup_templates) == 1
+    template = parsed.mockup_templates[0]
+    assert template.template_id == 2000
+    assert len(template.images) == 9
+    sku_previews = [i for i in template.images if i.image_type == "SKU_PREVIEW"]
+    assert sku_previews[0].sku_key == "SPEC:111:264"
+    assert sku_previews[0].spec_value == "22cmX15cm"
+
+
+def test_parse_shelf_init_skus():
+    parsed = parse_shelf_init(_load("shelf_init.response.json"))
+    assert parsed.sku.spec_columns == ["尺码"]
+    assert parsed.sku.specs[0].values[0].spec_value == "22cmX15cm"
+    assert parsed.sku.skus[0].id == 330
+    assert parsed.sku.skus[0].supply_price == 3.0
+    assert parsed.sku.skus[0].weight == 28.0
+
+
+def test_parse_shelf_init_tolerates_missing_sections():
+    minimal = {"goods": {"goodsId": 1, "goodsTitle": "x"}}
+    parsed = parse_shelf_init(minimal)
+    assert parsed.stores == []
+    assert parsed.mockup_templates == []
+    assert parsed.sku.spec_columns == []
+    assert parsed.category is None
