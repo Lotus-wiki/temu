@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在计划二的命令行链路上加一层本地网页:拖图 → 串行跑完多件 → 逐条报告;配置页管理品类映射、标题规则与 SKU 数值覆盖;历史报告页读本地 SQLite。发布仍停在人工确认门。
+**Goal:** 在计划二的命令行链路上加一层本地网页:拖图 → 串行跑完多件 → 逐条报告;配置页管理品类映射、标题规则与 **SKU 子集选择**;历史报告页读本地 SQLite。发布仍停在人工确认门。
 
 **Architecture:** 网页服务用 **stdlib `http.server.ThreadingHTTPServer` + 原生 JS**,不引入新依赖(运行期只允许 httpx)。业务逻辑不写进 handler:`settings.py` 管配置、`batch.py` 管串行编排、`reports.py` 管落库,`web/server.py` 只做「解析请求 → 调函数 → 序列化结果」。HTTP handler 与编排逻辑可分别测试。
 
@@ -18,7 +18,7 @@
 - **运行期依赖只允许 `httpx`**;本计划新增代码不得引入 FastAPI/Flask/Jinja 等任何第三方包。前端不引 CDN,离线可用。
 - 提交模式固定 `REVIEW_FIRST`。代码里不得出现 `IMMEDIATE` 字面量。
 - **发布门**:`publish-start` 必须由显式确认触发。网页端要求请求体里 `confirm` 字段精确等于 `"PUBLISH"`,并且服务端再做一次阶段校验;命令行仍要求 `--confirm-publish`。
-- **SKU 只覆盖数值,不增删规格**。规格 id(`specId`/`goodsSkuSpecId`/`goodsSkuSpecValueId`)全部来自平台,本地不能凭空生成。
+- **SKU 只做子集选择,不新增规格也不改数值**。用户场景:某 goods 平台上有 8 个 SKU,本次只发其中 4 个,以后再加回另外 4 个。规格 id(`specId`/`goodsSkuSpecId`/`goodsSkuSpecValueId`)全部来自平台,本地不能凭空生成。数值覆盖(改价/改尺寸)不在本期,用户另行提出再做。
 - **【JIT】前缀对所有品类默认生效**,由 `titlePrefix` 参数交给平台拼接;本地绝不往标题字符串里塞前缀。
 - 违禁词表默认空;用户填了才传 `blockedWords`。
 - **多张串行**:逐个图案各建一个 job(一件货),失败记录后**跳过继续**跑完剩下的。
@@ -28,10 +28,11 @@
 
 1. **[G] `titlePrefix` 由服务端拼接。** `tests/fixtures/title_generate.response.json` 里的真实 `titleCn` 以 `【JIT】` 开头,而请求参数是 `titlePrefix`。计划二事实 18 明确"不要在本地拼"。→ 本计划只透传参数。
 2. **[L] `REVIEW_FIRST` 套图完成后 `listingStatus` 仍是 `PROCESSING`**,靠 `content="待上架"` 判定(计划二实测)。网页进度文案按 `derive_phase` 的五个阶段展示,不自创状态。
-3. **[L] SKU 规格 id 来自 goods/init**:样本 `specId=3001`、`goodsSkuSpecId=111`、`goodsSkuSpecValueId=264`。→ 只做数值覆盖。
-4. **[F] 标题生成响应行序与请求顺序一致**,`check_rows` 已按 `pictureNo` 集合校验。串行批次每次只传一张,天然对齐。
-5. **本计划不碰模板生产**(计划四)。固定图/场景集配置项先留接口位,不做 UI。
-6. **网页只监听 127.0.0.1**(`localhost`),不做鉴权——本机单用户工具。任何对外暴露都不在支持范围,README 里写明。
+3. **[L] SKU 规格 id 来自 goods/init**:样本 `specId=3001`、`goodsSkuSpecId=111`、`goodsSkuSpecValueId=264`。→ 只能从平台已有规格里挑,不造 id。
+4. **[G] 模板里的 `SKU_PREVIEW` 切片按 `skuKey="SPEC:<specId>:<valueId>"` 绑定**,`goodsSkuSpecValueId` 同时写在图片对象上(样本 `SKU_PREVIEW`:`goodsSkuSpecId=111`、`goodsSkuSpecValueId=264`、`skuKey="SPEC:111:264"`)。→ 挑 SKU 子集时**必须同步过滤模板里的预览切片**,否则会提交指向不存在规格的预览图。
+5. **[F] 标题生成响应行序与请求顺序一致**,`check_rows` 已按 `pictureNo` 集合校验。串行批次每次只传一张,天然对齐。
+6. **本计划不碰模板生产**(计划四)。固定图/场景集配置项先留接口位,不做 UI。
+7. **网页只监听 127.0.0.1**(`localhost`),不做鉴权——本机单用户工具。任何对外暴露都不在支持范围,README 里写明。
 
 ---
 
@@ -40,11 +41,11 @@
 ```
 src/temu_pod/
   config.py          # 追加:DEFAULT_TITLE_PREFIX = "【JIT】"
-  settings.py        # 新增:AppConfig / TitleRules / CategoryMap / SkuOverride + 读写
+  settings.py        # 新增:AppConfig / TitleRules / CategoryMap(含 skuIds 子集) + 读写
   reports.py         # 追加:列迁移、batches 表、batch_id
   batch.py           # 新增:串行批次编排(失败跳过)
-  payload.py         # 追加:build_skus 支持数值覆盖
-  pipeline.py        # 追加:title_prefix / blocked_words / sku_overrides 透传
+  payload.py         # 追加:build_skus/build_mockup_templates 支持 skuIds 子集过滤
+  pipeline.py        # 追加:title_prefix / blocked_words / sku_ids 透传
   web/__init__.py
   web/server.py      # 新增:HTTP 服务、路由、安全闸
   web/static/index.html
@@ -159,20 +160,25 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, decl: str)
 - Produces:
   - `config.DEFAULT_TITLE_PREFIX = "【JIT】"`
   - `TitleRules(prefix=DEFAULT_TITLE_PREFIX, suffix="", blocked_words=())`
-  - `CategoryMap(key: str, goods_id: int, preset_id: int, store_ids: tuple[int, ...] = ())`
-  - `SkuOverride(goods_id: int, sku_id: int, fields: dict)` — 只允许 `SKU_OVERRIDE_FIELDS`
-  - `AppConfig(title: TitleRules, categories: tuple[CategoryMap, ...], sku_overrides: tuple[SkuOverride, ...])`
+  - `CategoryMap(key: str, goods_id: int, preset_id: int, store_ids: tuple[int, ...] = (), sku_ids: tuple[int, ...] = ())`
+  - `AppConfig(title: TitleRules, categories: tuple[CategoryMap, ...])`
   - `AppConfig.to_dict()` / `AppConfig.from_dict(data)`(容错:未知键忽略、类型错降级)
+  - `AppConfig.sku_ids_for(goods_id) -> tuple[int, ...] | None`(`None` = 不筛选,用平台全部 SKU)
   - `SettingsStore(path).load() -> AppConfig` / `.save(AppConfig) -> None`
-  - `validate_config(AppConfig) -> list[str]`(品类 key 重复、goodsId 非正、SKU 字段不在白名单)
+  - `validate_config(AppConfig) -> list[str]`(品类 key 重复、goodsId/presetId 非正、skuIds 含非正整数)
 
 ```python
-SKU_OVERRIDE_FIELDS = frozenset(
-    {"supplyPrice", "costPrice", "length", "width", "height", "weight", "netWeight"}
-)
+def sku_ids_for(self, goods_id: int) -> tuple[int, ...] | None:
+    """空元组表示"用平台全部 SKU";只有显式勾选才筛选。"""
+    for category in self.categories:
+        if category.goods_id == goods_id:
+            return category.sku_ids or None
+    return None
 ```
 
-配置以单个 JSON 文档存在 `app_config(key TEXT PRIMARY KEY, value TEXT)` 的 `key='app'` 行里;读不到时返回全默认值(`prefix="【JIT】"`、无品类、无覆盖)。**默认前缀写死在 `TitleRules`**,保证「所有品类生效」。
+配置以单个 JSON 文档存在 `app_config(key TEXT PRIMARY KEY, value TEXT)` 的 `key='app'` 行里;读不到时返回全默认值(`prefix="【JIT】"`、无品类、不筛选 SKU)。**默认前缀写死在 `TitleRules`**,保证「所有品类生效」。
+
+`sku_ids` 的语义要写进注释:**这是"从平台已有 SKU 里挑子集",不是新建 SKU**。空 = 全发;下次想把剩下的加回来,只改这一项。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -188,27 +194,38 @@ def test_round_trip(tmp_path):
     store = SettingsStore(tmp_path / "s.db")
     config = AppConfig(
         title=TitleRules(prefix="【JIT】", blocked_words=("促销", "包邮")),
-        categories=(CategoryMap("地毯", 96, 1208, (1216,)),),
-        sku_overrides=(SkuOverride(96, 330, {"supplyPrice": "12.5"}),),
+        categories=(CategoryMap("地垫", 96, 1208, (1216,), (330, 331, 332, 333)),),
     )
     store.save(config)
     assert store.load() == config
 
 
-def test_sku_override_rejects_unknown_field():
-    config = AppConfig(sku_overrides=(SkuOverride(96, 330, {"skuName": "x"}),))
-    assert any("skuName" in p for p in validate_config(config))
+def test_sku_ids_empty_means_all_platform_skus(tmp_path):
+    store = SettingsStore(tmp_path / "s.db")
+    store.save(AppConfig(categories=(CategoryMap("地垫", 96, 1208),)))
+    assert store.load().sku_ids_for(96) is None      # 不筛选
+    assert store.load().sku_ids_for(999) is None     # 未配置的 goods 也不筛选
+
+
+def test_sku_ids_subset_is_picked_up():
+    config = AppConfig(categories=(CategoryMap("地垫", 96, 1208, (), (330, 332)),))
+    assert config.sku_ids_for(96) == (330, 332)
+
+
+def test_validate_rejects_non_positive_sku_id():
+    config = AppConfig(categories=(CategoryMap("地垫", 96, 1208, (), (0,)),))
+    assert any("SKU" in p for p in validate_config(config))
 
 
 def test_from_dict_tolerates_garbage():
-    config = AppConfig.from_dict({"title": "nope", "categories": [1, 2], "sku_overrides": {}})
+    config = AppConfig.from_dict({"title": "nope", "categories": [1, 2]})
     assert config.title.prefix == "【JIT】"
     assert config.categories == ()
 ```
 
 - [ ] **Step 2: 实现** — 注意 `load()` 只捕获 `OSError`/`ValueError`,任何损坏配置都降级为默认并**不覆盖**磁盘(下次保存才写)。
 - [ ] **Step 3: 跑测试** — `uv run pytest tests/test_settings.py -q`
-- [ ] **Step 4: 提交** — `git commit -m "feat: local settings store with title rules and sku overrides"`
+- [ ] **Step 4: 提交** — `git commit -m "feat: local settings store with title rules and sku subset"`
 
 ---
 
@@ -273,7 +290,7 @@ def test_cli_run_defaults_to_jit_prefix(tmp_path, monkeypatch):
 - Produces:
   - `BatchItem(job_id: int, pattern: Path, ok: bool, phase: str = "", error: str | None = None)`
   - `BatchResult(batch_id: int, items: list[BatchItem])`,属性 `failed`/`succeeded`
-  - `run_batch(client, reports, *, goods_id, preset_id, pattern_paths, base_title, title_prefix="", blocked_words=None, store_ids=None, sku_overrides=None, on_item=None) -> BatchResult`
+  - `run_batch(client, reports, *, goods_id, preset_id, pattern_paths, base_title, title_prefix="", blocked_words=None, store_ids=None, sku_ids=None, on_item=None) -> BatchResult`
   - CLI `batch --goods-id --preset-id --pattern ... --base-title [--title-prefix] [--blocked-word]`
 
 行为规定:
@@ -322,42 +339,70 @@ def test_batch_rejects_empty_input(tmp_path):
 
 ---
 
-### Task 5: SKU 数值覆盖
+### Task 5: SKU 子集筛选
 
 **Files:**
-- Modify: `src/temu_pod/payload.py`、`src/temu_pod/pipeline.py`、`src/temu_pod/batch.py`、`src/temu_pod/settings.py`
-- Test: `tests/test_payload.py`、`tests/test_settings.py`
+- Modify: `src/temu_pod/payload.py`、`src/temu_pod/pipeline.py`、`src/temu_pod/batch.py`
+- Test: `tests/test_payload.py`、`tests/test_pipeline.py`
+
+**业务背景**:平台 goods 上有 8 个 SKU,本次只想发其中 4 个;以后想把剩下 4 个加回来,只改配置,不改代码。**不是新建 SKU**,所有 id 都来自平台。
 
 **Interfaces:**
-- `build_skus(preset, overrides: dict[int, dict] | None = None) -> list[dict]`(`overrides` 以 `sku_id` 为键)
-- `check_sku_overrides(preset, overrides: dict[int, dict]) -> list[str]` — 未知 sku id、非白名单字段、非数值一律报出
-- `AppConfig.sku_overrides_for(goods_id) -> dict[int, dict]`
-- `run_one(..., sku_overrides: dict[int, dict] | None = None)`
+- `build_skus(preset, sku_ids: tuple[int, ...] | None = None) -> list[dict]`
+- `build_mockup_templates(init, sku_ids: tuple[int, ...] | None = None) -> list[dict]`
+- `build_submit_payload(..., sku_ids: tuple[int, ...] | None = None)`
+- `check_sku_subset(preset, sku_ids) -> list[str]` — 空选、未知 sku id、选完为空一律报出
+- `run_one(..., sku_ids: tuple[int, ...] | None = None)`
 
 规则:
-- 只覆盖 `SKU_OVERRIDE_FIELDS`;
-- 值保持入参原始类型(字符串/数字都可),**不做单位换算**;
-- 覆盖发生在 `_reorder` **之前**,保证键序仍是固定 38 键;
-- 未知 sku id → `check_sku_overrides` 报错,`run_one` 抛 `CnError`,**不静默忽略**。
+1. `sku_ids is None` → 全部 SKU 原样用(与今天行为完全一致,现有 137 个测试不受影响);
+2. 只保留 `preset.skuSnapshot.skus` 里 `id ∈ sku_ids` 的项;
+3. **模板里的 `SKU_PREVIEW` 图片同步过滤**:保留 `goodsSkuSpecValueId ∈ {被选 sku 的 specValueId 集合}` 的切片,其余丢弃。`CAROUSEL` 不受影响;
+4. `skuIds` 顺序按 `sku_ids` 入参顺序重排,保证前端勾选顺序 = 提交顺序;
+5. 未知 id、或筛选后为空 → `CnError`,**不静默忽略**(空的 SKU 列表会被平台拒,不如本地先说清);
+6. `skuImageBindingKeys` 与 `specValueRefs` 都在 sku 对象内部,随 sku 一起保留,无需单独处理。
 
 - [ ] **Step 1: 写失败测试**
 
 ```python
-def test_build_skus_applies_numeric_override(preset):
-    skus = build_skus(preset, {330: {"supplyPrice": "12.5", "weight": "30"}})
-    assert skus[0]["supplyPrice"] == "12.5"
-    assert skus[0]["weight"] == "30"
-    assert list(skus[0]) == SKU_KEYS          # 键序不能因覆盖而变
-    assert skus[0]["skuName"] == "22cmX15cm"  # 非白名单字段不受影响
+def test_build_skus_filters_to_subset(preset):
+    all_skus = build_skus(preset)
+    assert len(all_skus) == 1          # 夹具只有一个 SKU
+    assert build_skus(preset, (330,)) == all_skus
 
 
-def test_check_sku_overrides_reports_unknown_id(preset):
-    assert any("999" in p for p in check_sku_overrides(preset, {999: {"weight": "1"}}))
+def test_build_skus_none_keeps_everything(preset):
+    assert build_skus(preset) == build_skus(preset, None)
+
+
+def test_build_skus_drops_unselected(tmp_path):
+    """用夹具复制出两个 SKU,确认只留选中的那个。"""
+    two = _preset_with_extra_sku(preset, {"id": 331, "skuName": "30cmX20cm",
+                                          "specValueRefs": [{"goodsSkuSpecValueId": 265}]})
+    assert [s["id"] for s in build_skus(two, (331,))] == [331]
+    assert [s["id"] for s in build_skus(two)] == [330, 331]
+
+
+def test_template_sku_preview_filtered_with_subset():
+    """挑掉的 SKU 不能留着指向它的预览切片。"""
+    init = parse_shelf_init(_fixture("shelf_init.response.json")["data"])
+    kept = build_mockup_templates(init, sku_ids=(330,))
+    dropped = build_mockup_templates(init, sku_ids=())
+    previews = [i for t in kept for i in t["images"] if i["imageType"] == "SKU_PREVIEW"]
+    assert previews and all(i["goodsSkuSpecValueId"] == 264 for i in previews)
+    assert [i for t in dropped for i in t["images"] if i["imageType"] == "SKU_PREVIEW"] == []
+
+
+def test_check_sku_subset_reports_unknown_and_empty(preset):
+    assert any("999" in p for p in check_sku_subset(preset, (999,)))
+    assert any("至少" in p for p in check_sku_subset(preset, ()))
 ```
 
-- [ ] **Step 2: 实现** — `payload.py` 里覆盖写成 `{**item, **{k: v for k, v in override.items() if k in SKU_OVERRIDE_FIELDS}}`(从 `settings` 导入白名单会形成循环依赖 → **白名单常量放 `payload.py`**,`settings.py` 反向导入)。
-- [ ] **Step 3: 跑测试** — `uv run pytest -q`
-- [ ] **Step 4: 提交** — `git commit -m "feat: numeric sku overrides"`
+`_preset_with_extra_sku` 放 `tests/helpers.py`:深拷贝 `preset.sku_snapshot`,追加一个改过 id 的 sku 副本。
+
+- [ ] **Step 2: 实现** — 过滤发生在 `_reorder` **之前**,保证键序仍是固定 38 键;`_template_images` 加 `sku_value_ids: set[int] | None` 参数,`None` 时不过滤。
+- [ ] **Step 3: 跑测试** — `uv run pytest -q`(确认原有 137 条全绿)
+- [ ] **Step 4: 提交** — `git commit -m "feat: sku subset selection"`
 
 ---
 
@@ -377,6 +422,8 @@ def test_check_sku_overrides_reports_unknown_id(preset):
   - `GET /api/jobs?limit=20` → `{jobs: [...]}`(每条附 `events` 数量,不含全量事件)
   - `GET /api/jobs/<id>` → `{job, events}`
   - `GET /api/batches?limit=20`、`GET /api/batches/<id>` → 批次 + 其 jobs
+  - `GET /api/goods/<goodsId>/skus` → `{goodsId, skus: [{id, skuName, supplyPrice, length, width, height, weight, specValues: [{specName, specValue}]}]}`
+    (实时调 `shelf/init` 取 `sku.skus`;配置页勾选用。只读,不落库)
 
 **安全闸**(全部在本任务实现并有测试):
 - 绑定 `127.0.0.1`,拒绝 `0.0.0.0`(构造函数里断言);
@@ -500,7 +547,9 @@ def test_publish_requires_exact_confirm(server):
 1. **上架**:文件选择/拖放(多张)→ 品类下拉(读 `/api/config.categories`)→ 基础标题 → 「开始」;
    提交后逐条显示:文件名 / 阶段(套图中·待上架·发布中·成功·失败)/ 图片预览? (**不显示图案图**,避免额外接口)→ 每条完成后出现「发布」按钮。
    发布按钮必须弹确认框,显示 `taskId`,用户点确定后才发 `{"confirm": "PUBLISH"}`。
-2. **配置**:标题前缀(默认 `【JIT】`)、违禁词(每行一个)、品类映射表(goodsId/presetId/storeIds)、SKU 覆盖表(按 goodsId + skuId,只列白名单字段)。保存调 `PUT /api/config`。
+2. **配置**:标题前缀(默认 `【JIT】`)、违禁词(每行一个)、品类映射表(goodsId/presetId/storeIds)。
+   **SKU 勾选面板**:输入 goodsId 点「拉取 SKU」→ 调 `GET /api/goods/<id>/skus` 返回平台现有 SKU 列表(`id` / `skuName` / 价格 / 尺寸)→ 复选框多选 → 存进该品类的 `skuIds`。
+   全不勾 = 发全部(与今天一致);只勾 4 个 = 只发这 4 个;以后再勾上剩下的,保存即生效。保存调 `PUT /api/config`。
 3. **历史**:`/api/batches` 列表 → 点开看每条 job 的阶段、pictureNo、SPU、错误、事件时间线。
 
 **验收清单(手工,写进 PR/提交说明):**
@@ -551,8 +600,9 @@ serve.set_defaults(func=_cmd_serve)
 | 标题前缀 | 只作为 `titlePrefix` 参数发送,标题字符串由平台拼 | Task 3 |
 | 违禁词为空 | 传 `[]`,不传 `null` | Task 3 |
 | 第 2 张图失败 | 第 1 张结果保留,第 3 张继续跑,批次最终 DONE | Task 4 |
-| SKU 覆盖写了不存在的 skuId | 明确报错,不静默忽略 | Task 5 |
-| SKU 覆盖字段不在白名单 | `validate_config` 报错 | Task 2、5 |
+| SKU 子集写了不存在的 skuId | 明确报错,不静默忽略 | Task 5 |
+| 勾掉某 SKU | 对应的 `SKU_PREVIEW` 切片一起消失,不留悬空引用 | Task 5 |
+| `skuIds` 为空 | 视为"不筛选",发全部平台 SKU | Task 2、5 |
 | 外部网页发起 POST | 403(Origin 检查) | Task 6 |
 | `/static/../server.py` | 404 | Task 6 |
 | 上传 `.gif` / 超大文件 | 400 / 413,不落盘 | Task 7 |
@@ -564,6 +614,6 @@ serve.set_defaults(func=_cmd_serve)
 ## Self-Review
 
 - **Spec 覆盖**:§5 使用形态(拖图/串行)、§6.3 配置中心、§10.1/10.2/10.3 页面、§9「实测期人工确认」都有任务对应。
-- **有意不做**:固定图与场景集 UI(计划四);模板集轮换(计划四);增删 SKU(需平台 spec 定义,未验证);外部标题模型(可选覆盖,当前不需要);失败关键词分类重试(仍缺真实错误样本)。
-- **依赖方向**:`web → batch/pipeline/reports/settings → cn_client/payload`;`payload` 不导入 `settings`,白名单常量住在 `payload`。
+- **有意不做**:固定图与场景集 UI(计划四);模板集轮换(计划四);**新建 SKU 规格**(平台 id 无法凭空生成,且用户明确只需从现有 SKU 里挑);改价/改尺寸(用户未提出);外部标题模型(当前不需要);失败关键词分类重试(仍缺真实错误样本)。
+- **依赖方向**:`web → batch/pipeline/reports/settings → cn_client/payload`;`payload` 不导入 `settings`,`sku_ids` 由调用方一路透传。
 - **风险**:网页发布在同一请求内跑完最长 30 分钟,浏览器可能先超时——前端 fetch 不设超时,服务端照常跑完,刷新历史页仍能看到结果。
