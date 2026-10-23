@@ -5,3 +5,9 @@ data/
 .pytest_cache/
 _scratch/
 .superpowers/
+
+# token / 抓包内容只存本地,绝不入库
+auth.json
+tok.json
+*.har
+token*.json
