@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from temu_pod.batch import run_batch
 from temu_pod.cn_client import CnClient, CnError
 from temu_pod.config import DEFAULT_TITLE_PREFIX, db_path
 from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
@@ -141,6 +142,45 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_batch(args: argparse.Namespace) -> int:
+    patterns = [Path(p) for p in args.pattern]
+    reports = ReportStore(db_path())
+    client = _make_client()
+
+    def show(item) -> None:
+        status = "OK" if item.ok else f"失败:{item.error}"
+        print(f"  [{item.pattern.name}] job={item.job_id} {status}", flush=True)
+
+    try:
+        result = run_batch(
+            client,
+            reports,
+            goods_id=args.goods_id,
+            preset_id=args.preset_id,
+            pattern_paths=patterns,
+            base_title=args.base_title,
+            store_ids=args.store_id or None,
+            title_prefix=(
+                DEFAULT_TITLE_PREFIX if args.title_prefix is None else args.title_prefix
+            ),
+            blocked_words=list(args.blocked_word or []),
+            on_item=show,
+        )
+    except CnError as exc:
+        print(f"批次中断: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    print(
+        f"批次 {result.batch_id}:成功 {result.succeeded} 件,失败 {result.failed} 件"
+    )
+    for item in result.items:
+        if item.ok:
+            print(f"  job={item.job_id} 阶段={item.phase} 发布: publish --job-id {item.job_id}")
+    return 0
+
+
 def _cmd_publish(args: argparse.Namespace) -> int:
     if not args.confirm_publish:
         print(
@@ -252,6 +292,20 @@ def main(argv: list[str] | None = None) -> int:
         "--blocked-word", action="append", default=None, help="违禁词,可重复"
     )
     run.set_defaults(func=_cmd_run)
+
+    batch = sub.add_parser("batch", help="多张图串行上架,失败项跳过继续")
+    batch.add_argument("--goods-id", type=int, required=True)
+    batch.add_argument("--preset-id", type=int, required=True)
+    batch.add_argument("--pattern", action="append", required=True, help="印花图路径,可重复")
+    batch.add_argument("--base-title", required=True, help="AI 标题的基础词")
+    batch.add_argument("--store-id", type=int, action="append", default=None)
+    batch.add_argument(
+        "--title-prefix",
+        default=None,
+        help=f"标题前缀(默认 {DEFAULT_TITLE_PREFIX};传空串表示不要前缀)",
+    )
+    batch.add_argument("--blocked-word", action="append", default=None, help="违禁词,可重复")
+    batch.set_defaults(func=_cmd_batch)
 
     publish = sub.add_parser("publish", help="对已有任务执行真实发布(需 --confirm-publish)")
     publish.add_argument("--job-id", type=int, required=True)
