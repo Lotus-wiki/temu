@@ -67,7 +67,8 @@ function showTab(name) {
   for (const id of ["run", "config", "history"]) {
     document.getElementById(`tab-${id}`).hidden = id !== name;
   }
-  if (name === "config") loadConfig();
+  // 配置只在启动时读一次:切标签页不能把用户还没保存的改动冲掉
+  if (name === "config" && state.config === null) loadConfig();
   if (name === "history") loadHistory();
 }
 

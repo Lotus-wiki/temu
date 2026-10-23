@@ -142,6 +142,12 @@ def test_frontend_never_uses_innerhtml():
     assert "document.write" not in source
 
 
+def test_frontend_keeps_unsaved_config_when_switching_tabs():
+    """切走再切回来不能重新拉配置,否则用户没保存的改动会静默丢掉。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'if (name === "config" && state.config === null) loadConfig();' in source
+
+
 def test_frontend_publish_sends_exact_confirm():
     """发布按钮必须带 user 确认 + 精确的 confirm 串。"""
     source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
