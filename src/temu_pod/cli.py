@@ -9,12 +9,15 @@ from pathlib import Path
 
 from temu_pod.batch import run_batch
 from temu_pod.cn_client import CnClient, CnError
-from temu_pod.config import DEFAULT_TITLE_PREFIX, db_path
+from temu_pod.config import DEFAULT_TITLE_PREFIX, data_dir, db_path
 from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
 from temu_pod.pipeline import publish_and_wait, run_one
 from temu_pod.reports import ReportStore
+from temu_pod.settings import SettingsStore
 from temu_pod.store import Store
 from temu_pod.tasks import PHASE_SUCCESS, derive_phase
+from temu_pod.web.runner import BatchRunner
+from temu_pod.web.server import ServerContext, create_server
 
 _DEFAULT_ACCOUNT = "default"
 
@@ -234,6 +237,33 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    reports = ReportStore(db_path())
+    # 上次进程被杀时可能留下 RUNNING 的批次;启动时标 FAILED,历史页才不会假装还在跑
+    stale = reports.fail_stale_batches()
+    if stale:
+        print(f"发现 {stale} 个上次未跑完的批次,已标记为失败")
+
+    runner = BatchRunner(reports, _make_client)
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(data_dir() / "settings.db"),
+        runner=runner,
+        pattern_dir=data_dir() / "uploads",
+        client_factory=_make_client,
+    )
+    httpd = create_server(host="127.0.0.1", port=args.port, context=context)
+    print(f"打开 http://127.0.0.1:{args.port}/  (Ctrl+C 退出)", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在退出…")
+    finally:
+        httpd.server_close()
+        runner.shutdown()
+    return 0
+
+
 def _cmd_status(args: argparse.Namespace) -> int:
     reports = ReportStore(db_path())
     if args.job_id is not None:
@@ -318,6 +348,10 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status", help="查看任务记录")
     status.add_argument("--job-id", type=int, default=None)
     status.set_defaults(func=_cmd_status)
+
+    serve = sub.add_parser("serve", help="启动本地网页(拖图、配置、历史)")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.set_defaults(func=_cmd_serve)
 
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     return args.func(args)

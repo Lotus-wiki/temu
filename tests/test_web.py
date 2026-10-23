@@ -120,6 +120,35 @@ def test_static_traversal_is_404(web):
     assert httpx.get(f"{web.base}/static/../server.py").status_code == 404
 
 
+def test_frontend_assets_are_served_without_cdn(web):
+    """页面必须能离线用:所有引用都指向本机,不引任何外网资源。"""
+    html = httpx.get(f"{web.base}/").text
+    assert '<script src="/static/app.js">' in html
+    assert '<link rel="stylesheet" href="/static/app.css">' in html
+    assert "http://" not in html and "https://" not in html
+    assert "cdn" not in html.lower()
+
+    for name, content_type in (("app.js", "javascript"), ("app.css", "text/css")):
+        response = httpx.get(f"{web.base}/static/{name}")
+        assert response.status_code == 200
+        assert content_type in response.headers["content-type"]
+
+
+def test_frontend_never_uses_innerhtml():
+    """平台返回的标题/错误信息会进页面,只能用 textContent,拼 HTML 就有 XSS 面。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert ".innerHTML" not in source
+    assert "insertAdjacentHTML" not in source
+    assert "document.write" not in source
+
+
+def test_frontend_publish_sends_exact_confirm():
+    """发布按钮必须带 user 确认 + 精确的 confirm 串。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'confirm: "PUBLISH"' in source
+    assert "window.confirm(" in source
+
+
 def test_jobs_list_includes_event_count_but_not_full_events(web):
     job_id = web.reports.create_job(96, 1208, "p.png")
     web.reports.add_event(job_id, "upload", "ok")
@@ -471,6 +500,90 @@ def test_run_uses_saved_config_for_title_and_sku(tmp_path):
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+def test_missing_token_is_401_not_dead_connection(tmp_path):
+    """没登录时 _make_client 抛 SystemExit;处理线程必须回一条 JSON,而不是空响应。"""
+    def no_login():
+        raise SystemExit("未找到 token,请先运行 login")
+
+    context = ServerContext(
+        reports=ReportStore(tmp_path / "r.db"),
+        settings=SettingsStore(tmp_path / "s.db"),
+        client_factory=no_login,
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        response = httpx.get(f"{base}/api/goods/96/skus")
+        assert response.status_code == 401
+        assert "token" in response.json()["error"]
+        # 服务还活着:下一个请求照样有响应
+        assert httpx.get(f"{base}/api/config").status_code == 200
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_serve_command_starts_and_stops(tmp_path, monkeypatch, capsys):
+    """serve 要绑定回环、打印地址,并在 Ctrl+C 时把资源收干净。"""
+    from temu_pod import cli
+
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client([]))
+
+    captured: dict = {}
+
+    class FakeHTTPD:
+        def __init__(self, *, host, port, context):
+            captured.update(host=host, port=port, context=context)
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            captured["closed"] = True
+
+    monkeypatch.setattr(cli, "create_server", lambda **kw: FakeHTTPD(**kw))
+
+    assert cli.main(["serve", "--port", "9999"]) == 0
+    out = capsys.readouterr().out
+    assert "http://127.0.0.1:9999/" in out
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] == 9999
+    assert captured["closed"] is True
+    assert captured["context"].runner is not None
+    assert captured["context"].pattern_dir == tmp_path / "uploads"
+
+
+def test_serve_marks_stale_running_batches(tmp_path, monkeypatch, capsys):
+    from temu_pod import cli
+
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client([]))
+
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    batch_id = reports.create_batch(96, 1208, "x", total=1)
+    reports.update_batch(batch_id, status="RUNNING")
+
+    class FakeHTTPD:
+        def __init__(self, **_kw):
+            pass
+
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            pass
+
+    monkeypatch.setattr(cli, "create_server", lambda **kw: FakeHTTPD(**kw))
+    cli.main(["serve"])
+
+    assert "已标记为失败" in capsys.readouterr().out
+    assert reports.get_batch(batch_id)["status"] == "FAILED"
 
 
 def test_runner_shutdown_finishes_queued_batch(tmp_path):

@@ -173,6 +173,10 @@ class Handler(BaseHTTPRequestHandler):
         except CnError as exc:
             # 平台侧失败原样带出 message,方便页面上看到原因
             self._fail(method, HTTPStatus.BAD_GATEWAY, str(exc))
+        except SystemExit as exc:
+            # _make_client 没 token 时直接 SystemExit;它继承 BaseException,
+            # 不单独接住的话处理线程会直接死掉,浏览器只看到空响应。
+            self._fail(method, HTTPStatus.UNAUTHORIZED, str(exc) or "需要登录")
         except Exception as exc:  # 兜底:不能让单个请求把服务打挂
             self._fail(method, HTTPStatus.INTERNAL_SERVER_ERROR, f"服务内部错误:{exc}")
 

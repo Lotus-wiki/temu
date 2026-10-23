@@ -1,0 +1,206 @@
+/* 单列布局,原生、无外链。等宽字体只用在编号/日志上。 */
+:root {
+  --fg: #1f2328;
+  --muted: #656d76;
+  --line: #d0d7de;
+  --bg: #ffffff;
+  --accent: #0969da;
+  --bad: #cf222e;
+  --good: #1a7f37;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0 auto;
+  max-width: 960px;
+  padding: 16px 20px 64px;
+  font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 8px;
+}
+
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 15px; margin: 24px 0 8px; }
+
+nav button {
+  border: 0;
+  background: none;
+  padding: 6px 10px;
+  font-size: 14px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+nav button.active {
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+}
+
+.status {
+  min-height: 1.5em;
+  color: var(--muted);
+  margin: 8px 0;
+}
+
+.status.error { color: var(--bad); }
+.status.ok { color: var(--good); }
+
+.drop {
+  border: 2px dashed var(--line);
+  border-radius: 8px;
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.drop.over { border-color: var(--accent); color: var(--accent); }
+.drop input { margin-bottom: 8px; }
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.row > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.row > label.grow { flex: 1 1 240px; }
+
+label.block {
+  display: block;
+  color: var(--muted);
+  margin: 12px 0;
+}
+
+input, select, textarea {
+  font: inherit;
+  color: var(--fg);
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+textarea { width: 100%; resize: vertical; }
+
+button {
+  font: inherit;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f6f8fa;
+  cursor: pointer;
+}
+
+button:hover { background: #eaeef2; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+button.primary:hover { background: #0860ca; }
+button.danger { color: var(--bad); }
+
+.hint { color: var(--muted); font-size: 12px; }
+
+.picked, .items, .skus, .batches {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+
+.picked li {
+  padding: 4px 0;
+  color: var(--muted);
+}
+
+.items li {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.items li.failed { border-color: var(--bad); }
+.items li.done { border-color: var(--good); }
+
+.item-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.item-name { font-weight: 600; overflow-wrap: anywhere; }
+.phase { color: var(--muted); }
+.phase.error { color: var(--bad); }
+.phase.ok { color: var(--good); }
+
+.item-meta {
+  color: var(--muted);
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th, .table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+
+.table th { color: var(--muted); font-weight: 600; }
+
+.skus li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.skus .sku-name { font-weight: 600; }
+.skus .sku-meta { color: var(--muted); font-size: 12px; }
+
+.batches li {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.batches li:hover { background: #f6f8fa; }
+
+.log {
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: #f6f8fa;
+  border-radius: 6px;
+  padding: 8px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

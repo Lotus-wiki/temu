@@ -1,0 +1,537 @@
+/* 原生 JS,无框架、无 CDN。
+ * 安全要点:所有来自平台/文件的文本一律 textContent 渲染,绝不拼 HTML 字符串。
+ */
+"use strict";
+
+const PHASE_TEXT = {
+  MOCKUP: "套图中",
+  WAIT_PUBLISH: "待上架",
+  PUBLISHING: "发布中",
+  SUCCESS: "成功",
+  FAILED: "失败",
+  UNKNOWN: "未知",
+};
+
+const state = {
+  files: [],
+  config: null,
+  batchId: null,
+  pollTimer: null,
+  skuGoodsId: null,
+  skuSelected: new Set(),
+};
+
+// ---- 基础设施 ----
+
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const text = await response.text();
+  let body = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch (err) {
+      body = null;
+    }
+  }
+  if (!response.ok) {
+    const message = (body && body.error) || `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return body;
+}
+
+function setStatus(message, kind = "") {
+  const node = document.getElementById("status");
+  node.textContent = message;
+  node.className = kind ? `status ${kind}` : "status";
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+function phaseText(phase) {
+  return PHASE_TEXT[phase] || phase || "未开始";
+}
+
+// ---- 标签页 ----
+
+function showTab(name) {
+  for (const button of document.querySelectorAll("nav button")) {
+    button.classList.toggle("active", button.dataset.tab === name);
+  }
+  for (const id of ["run", "config", "history"]) {
+    document.getElementById(`tab-${id}`).hidden = id !== name;
+  }
+  if (name === "config") loadConfig();
+  if (name === "history") loadHistory();
+}
+
+// ---- 上架:选图 ----
+
+function addFiles(fileList) {
+  const allowed = /\.(png|jpe?g)$/i;
+  for (const file of fileList) {
+    if (!allowed.test(file.name)) {
+      setStatus(`跳过不支持的格式:${file.name}`, "error");
+      continue;
+    }
+    const duplicate = state.files.some(
+      (item) => item.name === file.name && item.size === file.size
+    );
+    if (!duplicate) state.files.push(file);
+  }
+  renderPicked();
+}
+
+function renderPicked() {
+  const list = document.getElementById("picked");
+  list.replaceChildren(
+    ...state.files.map((file) => {
+      const row = el("li", "", `${file.name} · ${(file.size / 1024).toFixed(0)} KB`);
+      const remove = el("button", "danger", "移除");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        state.files = state.files.filter((item) => item !== file);
+        renderPicked();
+      });
+      row.append(" ", remove);
+      return row;
+    })
+  );
+}
+
+// ---- 上架:提交与轮询 ----
+
+function currentCategory() {
+  if (!state.config) return null;
+  const goodsId = document.getElementById("category").value;
+  return state.config.categories.find((item) => String(item.goodsId) === goodsId) || null;
+}
+
+async function startRun() {
+  const category = currentCategory();
+  const baseTitle = document.getElementById("base-title").value.trim();
+
+  if (!state.files.length) {
+    setStatus("先选至少一张图案", "error");
+    return;
+  }
+  if (!category) {
+    setStatus("先到「配置」页添加品类", "error");
+    return;
+  }
+  if (!baseTitle) {
+    setStatus("基础标题不能为空", "error");
+    return;
+  }
+
+  const button = document.getElementById("start");
+  button.disabled = true;
+  setStatus("正在上传图案…");
+  try {
+    const names = [];
+    for (const file of state.files) {
+      const result = await api(
+        `/api/patterns?filename=${encodeURIComponent(file.name)}`,
+        { method: "POST", body: file }
+      );
+      names.push(result.name);
+    }
+    const created = await api("/api/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        goodsId: category.goodsId,
+        presetId: category.presetId,
+        baseTitle,
+        patterns: names,
+      }),
+    });
+    state.batchId = created.batchId;
+    state.skuGoodsId = null;
+    setStatus(`批次 ${created.batchId} 已提交,正在跑…`);
+    startPolling();
+  } catch (err) {
+    setStatus(err.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  pollRun();
+  state.pollTimer = setInterval(pollRun, 2000);
+}
+
+function stopPolling() {
+  if (state.pollTimer !== null) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+}
+
+async function pollRun() {
+  if (state.batchId === null) return;
+  try {
+    const detail = await api(`/api/runs/${state.batchId}`);
+    renderItems(detail);
+    if (detail.batch.status === "DONE" || detail.batch.status === "FAILED") {
+      stopPolling();
+      const failed = Number(detail.batch.failed) || 0;
+      setStatus(
+        `批次 ${detail.batch.id} 结束:成功 ${detail.items.length - failed} 件,失败 ${failed} 件`,
+        failed ? "error" : "ok"
+      );
+    }
+  } catch (err) {
+    // 断网/服务重启都不该白屏:在状态条上说明,并继续轮询
+    setStatus(`查询批次失败:${err.message}`, "error");
+  }
+}
+
+function renderItems(detail) {
+  const list = document.getElementById("items");
+  list.replaceChildren(...detail.items.map(renderItem));
+}
+
+function renderItem(item) {
+  const failed = Boolean(item.error);
+  const done = item.phase === "SUCCESS";
+  const row = el("li", failed ? "failed" : done ? "done" : "");
+
+  const head = el("div", "item-head");
+  head.append(el("span", "item-name", item.pattern || `job ${item.jobId}`));
+
+  const phase = el(
+    "span",
+    failed ? "phase error" : done ? "phase ok" : "phase",
+    failed ? "失败" : phaseText(item.phase)
+  );
+  head.append(phase);
+
+  if (item.phase === "WAIT_PUBLISH" && !failed) {
+    const button = el("button", "primary", "发布");
+    button.type = "button";
+    button.addEventListener("click", () => publishJob(item, button));
+    head.append(button);
+  }
+  row.append(head);
+
+  const meta = [];
+  meta.push(`job=${item.jobId}`);
+  if (item.taskId) meta.push(`task=${item.taskId}`);
+  if (item.pictureNo) meta.push(`图号=${item.pictureNo}`);
+  if (item.spu) meta.push(`SPU=${item.spu}`);
+  if (item.error) meta.push(`错误=${item.error}`);
+  row.append(el("div", "item-meta", meta.join(" · ")));
+  return row;
+}
+
+async function publishJob(item, button) {
+  // 发布是真实对外动作:必须弹框,并把 taskId 摆给用户看
+  const ok = window.confirm(
+    `确认发布这一件?\n\n文件:${item.pattern}\ntaskId:${item.taskId}\n\n` +
+      "这会在淘金平台上真实上架,无法撤销。"
+  );
+  if (!ok) return;
+
+  button.disabled = true;
+  setStatus(`正在发布 task ${item.taskId}…`);
+  try {
+    const result = await api(`/api/jobs/${item.jobId}/publish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: "PUBLISH" }),
+    });
+    setStatus(`job ${item.jobId} 发布结果:${phaseText(result.job.phase)}`, "ok");
+    pollRun();
+  } catch (err) {
+    setStatus(`发布失败:${err.message}`, "error");
+    button.disabled = false;
+  }
+}
+
+// ---- 配置 ----
+
+async function loadConfig() {
+  try {
+    state.config = await api("/api/config");
+  } catch (err) {
+    setStatus(`读取配置失败:${err.message}`, "error");
+    return;
+  }
+  document.getElementById("cfg-prefix").value = state.config.title.prefix;
+  document.getElementById("cfg-suffix").value = state.config.title.suffix;
+  document.getElementById("cfg-blocked").value = state.config.title.blockedWords.join("\n");
+  renderCategoryOptions();
+  renderCategories();
+}
+
+function renderCategoryOptions() {
+  const select = document.getElementById("category");
+  const previous = select.value;
+  const options = (state.config.categories || []).map((category) => {
+    const option = el("option", "", `${category.key} (goods ${category.goodsId})`);
+    option.value = String(category.goodsId);
+    return option;
+  });
+  select.replaceChildren(...options);
+  // 重新渲染别把用户刚选的品类弄丢
+  if (options.some((option) => option.value === previous)) select.value = previous;
+}
+
+function renderCategories() {
+  const tbody = document.getElementById("cfg-categories");
+  const rows = (state.config.categories || []).map((category, index) => {
+    const tr = el("tr");
+    tr.append(el("td", "", category.key));
+    tr.append(el("td", "", category.goodsId));
+    tr.append(el("td", "", category.presetId));
+    tr.append(el("td", "", (category.storeIds || []).join(",") || "-"));
+    tr.append(
+      el("td", "", (category.skuIds || []).length ? category.skuIds.join(",") : "全部")
+    );
+
+    const actions = el("td");
+    const pick = el("button", "", "选 SKU");
+    pick.type = "button";
+    pick.addEventListener("click", () => loadSkus(category));
+    const remove = el("button", "danger", "删除");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      state.config.categories.splice(index, 1);
+      renderCategoryOptions();
+      renderCategories();
+    });
+    actions.append(pick, " ", remove);
+    tr.append(actions);
+    return tr;
+  });
+  tbody.replaceChildren(...rows);
+}
+
+async function loadSkus(category) {
+  setStatus(`正在拉取 goods ${category.goodsId} 的 SKU…`);
+  try {
+    const body = await api(`/api/goods/${category.goodsId}/skus`);
+    state.skuGoodsId = category.goodsId;
+    state.skuSelected = new Set(category.skuIds || []);
+    document.getElementById("sku-title").textContent =
+      `${category.key} · goods ${category.goodsId} 共 ${body.skus.length} 个 SKU;` +
+      "全不勾 = 发全部";
+    renderSkus(body.skus);
+    setStatus("");
+  } catch (err) {
+    setStatus(`拉取 SKU 失败:${err.message}`, "error");
+  }
+}
+
+function renderSkus(skus) {
+  const list = document.getElementById("sku-list");
+  const rows = skus.map((sku) => {
+    const row = el("li");
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = state.skuSelected.has(sku.id);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) state.skuSelected.add(sku.id);
+      else state.skuSelected.delete(sku.id);
+    });
+
+    const label = el("label");
+    label.append(
+      checkbox,
+      el("span", "sku-name", ` ${sku.skuName || sku.id}`),
+      el(
+        "span",
+        "sku-meta",
+        ` · ${sku.supplyPrice ?? "-"} 元 · ${sku.length}×${sku.width}×${sku.height} · ${sku.weight}g`
+      )
+    );
+    row.append(label);
+    return row;
+  });
+  list.replaceChildren(...rows);
+}
+
+function applySku() {
+  if (state.skuGoodsId === null) {
+    setStatus("先点某个品类的「选 SKU」", "error");
+    return;
+  }
+  const category = (state.config.categories || []).find(
+    (item) => item.goodsId === state.skuGoodsId
+  );
+  if (!category) return;
+  category.skuIds = [...state.skuSelected];
+  renderCategories();
+  setStatus(`已为 ${category.key} 选择 ${category.skuIds.length} 个 SKU(记得保存配置)`, "ok");
+}
+
+async function saveConfig() {
+  const blocked = document
+    .getElementById("cfg-blocked")
+    .value.split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const payload = {
+    title: {
+      prefix: document.getElementById("cfg-prefix").value,
+      suffix: document.getElementById("cfg-suffix").value,
+      blockedWords: blocked,
+    },
+    categories: state.config.categories,
+  };
+  try {
+    state.config = await api("/api/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    renderCategoryOptions();
+    renderCategories();
+    setStatus("配置已保存", "ok");
+  } catch (err) {
+    setStatus(`保存失败:${err.message}`, "error");
+  }
+}
+
+function addCategory() {
+  const key = document.getElementById("new-key").value.trim();
+  const goodsId = Number(document.getElementById("new-goods").value);
+  const presetId = Number(document.getElementById("new-preset").value);
+  const storeIds = document
+    .getElementById("new-stores")
+    .value.split(",")
+    .map((part) => Number(part.trim()))
+    .filter((value) => Number.isInteger(value) && value > 0);
+
+  if (!key || !Number.isInteger(goodsId) || goodsId <= 0 || !Number.isInteger(presetId) || presetId <= 0) {
+    setStatus("品类名称、goodsId、presetId 都要填,且 id 必须是正整数", "error");
+    return;
+  }
+  if (state.config.categories.some((item) => item.goodsId === goodsId)) {
+    setStatus(`goodsId ${goodsId} 已经被别的品类占用`, "error");
+    return;
+  }
+  state.config.categories.push({ key, goodsId, presetId, storeIds, skuIds: [] });
+  renderCategoryOptions();
+  renderCategories();
+  document.getElementById("new-key").value = "";
+  document.getElementById("new-goods").value = "";
+  document.getElementById("new-preset").value = "";
+  document.getElementById("new-stores").value = "";
+  setStatus(`已添加品类 ${key}(记得保存配置)`, "ok");
+}
+
+// ---- 历史 ----
+
+async function loadHistory() {
+  try {
+    const body = await api("/api/batches");
+    const list = document.getElementById("history-list");
+    list.replaceChildren(
+      ...body.batches.map((batch) => {
+        const row = el(
+          "li",
+          "",
+          `#${batch.id} ${batch.base_title} · ${batch.status} · ` +
+            `${batch.finished}/${batch.total} · 失败 ${batch.failed}`
+        );
+        row.addEventListener("click", () => loadRun(batch.id));
+        return row;
+      })
+    );
+  } catch (err) {
+    setStatus(`读取历史失败:${err.message}`, "error");
+  }
+}
+
+async function loadRun(batchId) {
+  const box = document.getElementById("history-detail");
+  setStatus(`正在读取批次 ${batchId}…`);
+  try {
+    const detail = await api(`/api/batches/${batchId}`);
+    const jobs = await Promise.all(
+      detail.jobs.map((job) => api(`/api/jobs/${job.id}`))
+    );
+    box.replaceChildren(...jobs.map((entry) => renderJobDetail(entry)));
+    setStatus("");
+  } catch (err) {
+    setStatus(`读取批次失败:${err.message}`, "error");
+  }
+}
+
+function renderJobDetail(entry) {
+  const job = entry.job;
+  const box = el("div");
+
+  const title = el(
+    "h2",
+    "",
+    `job ${job.id} · ${phaseText(job.phase)}${job.error ? " · 失败" : ""}`
+  );
+  box.append(title);
+
+  const meta = [
+    `图号=${job.picture_no || "-"}`,
+    `task=${job.task_id || "-"}`,
+    `SPU=${job.spu_list || "-"}`,
+    `标题=${job.title_cn || "-"}`,
+  ];
+  if (job.error) meta.push(`错误=${job.error}`);
+  box.append(el("p", "item-meta", meta.join(" · ")));
+
+  const log = entry.events
+    .map((event) => `${event.created_at}  ${event.step}  ${event.detail || ""}`)
+    .join("\n");
+  box.append(el("div", "log", log || "(无事件)"));
+  return box;
+}
+
+// ---- 启动 ----
+
+function bind() {
+  for (const button of document.querySelectorAll("nav button")) {
+    button.addEventListener("click", () => showTab(button.dataset.tab));
+  }
+
+  const drop = document.getElementById("drop");
+  const input = document.getElementById("files");
+  input.addEventListener("change", () => addFiles(input.files));
+  drop.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    drop.classList.add("over");
+  });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (event) => {
+    event.preventDefault();
+    drop.classList.remove("over");
+    addFiles(event.dataTransfer.files);
+  });
+
+  document.getElementById("start").addEventListener("click", startRun);
+  document.getElementById("save-config").addEventListener("click", saveConfig);
+  document.getElementById("add-category").addEventListener("click", addCategory);
+  document.getElementById("apply-sku").addEventListener("click", applySku);
+  document.getElementById("refresh-history").addEventListener("click", loadHistory);
+}
+
+async function boot() {
+  bind();
+  await loadConfig();
+  if (!state.config.categories.length) {
+    setStatus("还没有品类配置,先到「配置」页添加一个");
+    showTab("config");
+  }
+}
+
+boot();
