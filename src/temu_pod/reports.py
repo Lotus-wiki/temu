@@ -32,6 +32,21 @@ CREATE TABLE IF NOT EXISTS job_events (
 );
 """
 
+_SCHEMA_BATCHES = """
+CREATE TABLE IF NOT EXISTS batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    goods_id INTEGER,
+    preset_id INTEGER,
+    base_title TEXT,
+    total INTEGER NOT NULL DEFAULT 0,
+    finished INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'QUEUED'
+);
+"""
+
 # 可以被 record() 更新的列;其余字段由 create_job 写入
 _UPDATABLE = (
     "gallery_image_id",
@@ -44,9 +59,19 @@ _UPDATABLE = (
     "error",
 )
 
+# update_batch 可写的列(白名单,避免 SQL 注入式拼键)
+_UPDATABLE_BATCH = ("status", "finished", "failed", "total", "base_title")
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
+    """CREATE TABLE IF NOT EXISTS 不会给已存在的老表补列,这里显式检查一次。"""
+    existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
 
 
 class ReportStore:
@@ -55,19 +80,24 @@ class ReportStore:
         Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            conn.executescript(_SCHEMA_BATCHES)
+            # CREATE TABLE IF NOT EXISTS 不会给老库补列,必须显式检查
+            _ensure_column(conn, "jobs", "batch_id", "INTEGER")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._path)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def create_job(self, goods_id: int, preset_id: int, pattern_path: str) -> int:
+    def create_job(
+        self, goods_id: int, preset_id: int, pattern_path: str, batch_id: int | None = None
+    ) -> int:
         now = _now()
         with self._connect() as conn:
             cursor = conn.execute(
-                "INSERT INTO jobs (created_at, updated_at, goods_id, preset_id, pattern_path)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (now, now, goods_id, preset_id, str(pattern_path)),
+                "INSERT INTO jobs (created_at, updated_at, goods_id, preset_id, pattern_path,"
+                " batch_id) VALUES (?, ?, ?, ?, ?, ?)",
+                (now, now, goods_id, preset_id, str(pattern_path), batch_id),
             )
             return int(cursor.lastrowid or 0)
 
@@ -116,3 +146,62 @@ class ReportStore:
                 "SELECT * FROM job_events WHERE job_id=? ORDER BY id ASC", (job_id,)
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # ---- 批次 ----
+
+    def create_batch(
+        self, goods_id: int, preset_id: int, base_title: str, total: int
+    ) -> int:
+        now = _now()
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO batches (created_at, updated_at, goods_id, preset_id, base_title,"
+                " total, finished, failed, status) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 'QUEUED')",
+                (now, now, goods_id, preset_id, base_title, total),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def update_batch(self, batch_id: int, **fields) -> None:
+        updates: dict[str, object] = {}
+        for key, value in fields.items():
+            if key not in _UPDATABLE_BATCH or value is None:
+                continue
+            updates[key] = value
+        if not updates:
+            return
+
+        assignments = ", ".join(f"{key}=?" for key in updates)
+        params = [*updates.values(), _now(), batch_id]
+        with self._connect() as conn:
+            conn.execute(
+                f"UPDATE batches SET {assignments}, updated_at=? WHERE id=?",  # noqa: S608
+                params,
+            )
+
+    def get_batch(self, batch_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_batches(self, limit: int = 20) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM batches ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_jobs_of_batch(self, batch_id: int) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE batch_id=? ORDER BY id ASC", (batch_id,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def fail_stale_batches(self) -> int:
+        """进程重启时把上次残留的 RUNNING 批次标 FAILED,返回处理条数。"""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE batches SET status='FAILED', updated_at=? WHERE status='RUNNING'",
+                (_now(),),
+            )
+            return int(cursor.rowcount)
