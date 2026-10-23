@@ -61,3 +61,93 @@ def test_sends_bearer_when_tokens_present():
         tokens=Tokens("tok", "ref"),
     ).request("GET", "/ping")
     assert seen["auth"] == "Bearer tok"
+
+
+# ---- Task 5: token 续期 ----
+
+from datetime import datetime, timedelta, timezone
+
+from temu_pod.cn_client import AuthRequired
+from temu_pod.models import Tokens
+
+
+def _ok(data=None):
+    return httpx.Response(200, json={"code": 0, "message": "success", "data": data or {}})
+
+
+def test_401_triggers_refresh_and_retry():
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.path, request.headers.get("Authorization")))
+        if request.url.path.endswith("/auth/refresh"):
+            return _ok({"accessToken": "new", "refreshToken": "r2"})
+        if request.headers.get("Authorization") == "Bearer new":
+            return _ok({"ok": True})
+        return httpx.Response(401, json={"code": 401, "message": "unauthorized"})
+
+    saved = []
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("old", "r1"),
+        on_tokens=saved.append,
+    )
+    assert client.request("GET", "/x") == {"ok": True}
+    assert [c[0] for c in calls] == ["/api/x", "/api/auth/refresh", "/api/x"]
+    assert saved[-1].access_token == "new"
+
+
+def test_refresh_failure_raises_auth_required():
+    def handler(request):
+        if request.url.path.endswith("/auth/refresh"):
+            return httpx.Response(401, json={"code": 401})
+        return httpx.Response(401, json={"code": 401})
+
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("old", "r1"),
+    )
+    with pytest.raises(AuthRequired):
+        client.request("GET", "/x")
+
+
+def test_no_refresh_loop_when_refresh_itself_401s():
+    count = {"n": 0}
+
+    def handler(request):
+        count["n"] += 1
+        return httpx.Response(401, json={"code": 401})
+
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("old", "r1"),
+    )
+    with pytest.raises(AuthRequired):
+        client.request("GET", "/x")
+    assert count["n"] <= 2
+
+
+def test_expired_token_refreshes_before_request():
+    seen = []
+
+    def handler(request):
+        if request.url.path.endswith("/auth/refresh"):
+            return _ok({"accessToken": "fresh", "refreshToken": "r2"})
+        seen.append(request.headers.get("Authorization"))
+        return _ok({})
+
+    client = CnClient(
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        tokens=Tokens("stale", "r1", datetime.now(timezone.utc) - timedelta(minutes=1), None),
+    )
+    client.request("GET", "/x")
+    assert seen == ["Bearer fresh"]
+
+
+def test_write_request_without_tokens_raises_auth_required():
+    def handler(request):
+        return _ok({})
+
+    client = CnClient(http=httpx.Client(transport=httpx.MockTransport(handler)))
+    with pytest.raises(AuthRequired):
+        client.request("POST", "/x", json={})

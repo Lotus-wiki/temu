@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 import httpx
 
 from temu_pod.config import API_BASE_URL
-from temu_pod.models import Tokens
+from temu_pod.models import Tokens, parse_expiry
 
 _TIMEOUT = httpx.Timeout(60.0)
+
+# 到期前多久主动刷新
+_REFRESH_MARGIN = timedelta(seconds=60)
 
 
 class CnError(Exception):
@@ -50,6 +54,35 @@ class CnClient:
         params: dict | None = None,
         json: dict | None = None,
     ) -> Any:
+        is_read = method.lower() in ("get", "head")
+        if self._tokens is None and not is_read:
+            raise AuthRequired("写操作需要登录")
+
+        if self._needs_refresh():
+            self.refresh()
+
+        try:
+            return self._send(method, path, params=params, json=json)
+        except CnError as exc:
+            if exc.code != 401 or self._tokens is None:
+                raise
+        # 401: 刷新一次后重试一次,刷新失败抛 AuthRequired
+        self.refresh()
+        return self._send(method, path, params=params, json=json)
+
+    def _needs_refresh(self) -> bool:
+        if self._tokens is None or self._tokens.access_expires_at is None:
+            return False
+        return self._tokens.access_expires_at - _REFRESH_MARGIN <= datetime.now(timezone.utc)
+
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict | None,
+        json: dict | None,
+    ) -> Any:
         headers: dict[str, str] = {}
         if self._tokens is not None:
             headers["Authorization"] = f"Bearer {self._tokens.access_token}"
@@ -79,3 +112,33 @@ class CnClient:
                 payload.get("traceId"),
             )
         return payload.get("data")
+
+    def refresh(self) -> Tokens:
+        """用 refreshToken 换新 token;失败抛 AuthRequired。"""
+        if self._tokens is None or not self._tokens.refresh_token:
+            raise AuthRequired("没有 refreshToken,请重新登录")
+
+        try:
+            data = self._send("POST", "/auth/refresh", params=None, json={
+                "refreshToken": self._tokens.refresh_token,
+            })
+        except CnError as exc:
+            raise AuthRequired(f"token 续期失败: {exc.message}") from exc
+
+        if not isinstance(data, dict):
+            raise AuthRequired("token 续期响应缺少数据")
+
+        new_tokens = Tokens(
+            access_token=str(data.get("accessToken") or self._tokens.access_token),
+            refresh_token=str(data.get("refreshToken") or self._tokens.refresh_token),
+            access_expires_at=parse_expiry(
+                data.get("accessTokenExpiresAt")
+            ) or self._tokens.access_expires_at,
+            refresh_expires_at=parse_expiry(
+                data.get("refreshTokenExpiresAt")
+            ) or self._tokens.refresh_expires_at,
+        )
+        self._tokens = new_tokens
+        if self._on_tokens is not None:
+            self._on_tokens(new_tokens)
+        return new_tokens
