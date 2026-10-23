@@ -13,7 +13,7 @@ from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser
 from temu_pod.pipeline import publish_and_wait, run_one
 from temu_pod.reports import ReportStore
 from temu_pod.store import Store
-from temu_pod.tasks import derive_phase
+from temu_pod.tasks import PHASE_SUCCESS, derive_phase
 
 _DEFAULT_ACCOUNT = "default"
 
@@ -152,9 +152,29 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     if not job.get("task_id"):
         print(f"job {args.job_id} 还没有 taskId,不能发布", file=sys.stderr)
         return 1
+    # 已上架的任务再发一次就是对同一任务重复 publish-start;平台可能报错,
+    # 也可能真的重复上架,不该由一次手误决定。要重发必须显式 --force。
+    if job.get("phase") == PHASE_SUCCESS and not args.force:
+        print(
+            f"job {args.job_id} 已经上架成功(SPU {job.get('spu_list') or '-'}),"
+            "不会重复发布;确实要重发请加 --force",
+            file=sys.stderr,
+        )
+        return 1
 
     client = _make_client()
     try:
+        # 本地 phase 可能是旧的(上次发布等到超时,结果没落库),再按平台真实状态拦一次
+        if not args.force:
+            live = client.get_task_page(task_id=job["task_id"])
+            live_phase = derive_phase(live[0]) if live else None
+            if live_phase == PHASE_SUCCESS:
+                print(
+                    f"job {args.job_id} 在平台上已经上架成功,不会重复发布;"
+                    "确实要重发请加 --force",
+                    file=sys.stderr,
+                )
+                return 1
         task, items = publish_and_wait(client, reports, job_id=args.job_id, task_id=job["task_id"])
     except CnError as exc:
         print(f"发布失败: {exc}", file=sys.stderr)
@@ -223,6 +243,9 @@ def main(argv: list[str] | None = None) -> int:
     publish = sub.add_parser("publish", help="对已有任务执行真实发布(需 --confirm-publish)")
     publish.add_argument("--job-id", type=int, required=True)
     publish.add_argument("--confirm-publish", action="store_true")
+    publish.add_argument(
+        "--force", action="store_true", help="允许对已上架成功的 job 再次发布(危险)"
+    )
     publish.set_defaults(func=_cmd_publish)
 
     status = sub.add_parser("status", help="查看任务记录")

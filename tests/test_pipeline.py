@@ -33,21 +33,24 @@ def _scripted_client(calls: list[str], *, bad_title: bool = False, publish_done:
     # 标题接口只会为本次上传的图返回标题,所以记录一下 confirm 过的图号
     confirmed: list[str] = []
 
-    task_records = [
-        {
+    def _task_record(published: bool) -> dict:
+        return {
             "taskId": 20562,
             "goodsId": 96,
             "storeId": 1216,
             "totalCount": 2,
             "mockupSuccessCount": 2,
-            "publishSuccessCount": 2 if publish_done else 0,
-            "successCount": 2 if publish_done else 0,
+            "publishSuccessCount": 2 if published else 0,
+            "successCount": 2 if published else 0,
             "failedCount": 0,
-            "listingStatus": "SUCCESS" if publish_done else "WAIT_PUBLISH",
+            "listingStatus": "SUCCESS" if published else "WAIT_PUBLISH",
             "tabCode": "ALL",
             "content": "",
         }
-    ]
+
+    # 真实流转:发布前 WAIT_PUBLISH,publish-start 之后才 SUCCESS。
+    # publish_done=True 表示"这个任务在平台侧已经上架过了"(用于防重入用例)。
+    state = {"published": publish_done}
 
     storage = _json("gallery_storage.response.json")
     shelf_init = _json("shelf_init.response.json")
@@ -124,12 +127,17 @@ def _scripted_client(calls: list[str], *, bad_title: bool = False, publish_done:
             return httpx.Response(200, json=_json("submit.response.json"))
         if path.endswith("/merchant/task/publish-start"):
             calls.append("publish-start")
+            state["published"] = True
             return httpx.Response(200, json={"code": 0, "data": None})
         if path.endswith("/merchant/task/publish-items"):
             return httpx.Response(200, json=_json("publish_items.response.json"))
         if path.endswith("/merchant/task/page"):
             return httpx.Response(
-                200, json={"code": 0, "data": {"tabs": [], "page": {"records": task_records}}}
+                200,
+                json={
+                    "code": 0,
+                    "data": {"tabs": [], "page": {"records": [_task_record(state["published"])]}},
+                },
             )
         raise AssertionError(f"未编排的请求: {request.method} {url}")
 
@@ -249,6 +257,64 @@ def test_cli_publish_without_flag_exits_2(tmp_path, monkeypatch, capsys):
     rc = cli.main(["publish", "--job-id", "1"])
     assert rc == 2
     assert "--confirm-publish" in capsys.readouterr().err
+
+
+def test_cli_publish_refuses_job_already_success(tmp_path, monkeypatch, capsys):
+    """已上架的 job 再发布一次 = 对同一任务重复调 publish-start,必须拦在本地。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    calls: list[str] = []
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_SUCCESS)
+
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client(calls))
+    rc = cli.main(["publish", "--job-id", str(job_id), "--confirm-publish"])
+
+    assert rc == 1
+    assert "已经" in capsys.readouterr().err
+    assert "publish-start" not in calls  # 一个发布请求都没发出去
+
+
+def test_cli_publish_allows_force_on_success_job(tmp_path, monkeypatch):
+    """--force 是缺口,不是默认行为。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    calls: list[str] = []
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_SUCCESS)
+
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client(calls))
+    assert cli.main(["publish", "--job-id", str(job_id), "--confirm-publish", "--force"]) == 0
+    assert "publish-start" in calls
+
+
+def test_cli_publish_refuses_when_platform_already_success(tmp_path, monkeypatch, capsys):
+    """本地 phase 可能是旧的(上次发布等到超时没落库),发布前按平台真实状态再拦一次。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    calls: list[str] = []
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)  # 本地还停在旧状态
+
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client(calls, publish_done=True))
+    rc = cli.main(["publish", "--job-id", str(job_id), "--confirm-publish"])
+
+    assert rc == 1
+    assert "publish-start" not in calls
+    assert "已经" in capsys.readouterr().err
+
+
+def test_cli_publish_allows_wait_publish_job(tmp_path, monkeypatch):
+    """正常的待发布任务不能被守卫误伤。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    calls: list[str] = []
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client(calls))
+    assert cli.main(["publish", "--job-id", str(job_id), "--confirm-publish"]) == 0
+    assert "publish-start" in calls
 
 
 def test_cli_status_prints_job(tmp_path, monkeypatch, capsys):
