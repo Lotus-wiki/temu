@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from temu_pod.cn_client import CnClient, CnError
-from temu_pod.config import db_path
+from temu_pod.config import DEFAULT_TITLE_PREFIX, db_path
 from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
 from temu_pod.pipeline import publish_and_wait, run_one
 from temu_pod.reports import ReportStore
@@ -120,6 +120,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
             pattern_paths=patterns,
             base_title=args.base_title,
             store_ids=args.store_id or None,
+            # 未显式传 --title-prefix 时用默认的【JIT】;传空串表示确实不要前缀
+            title_prefix=(
+                DEFAULT_TITLE_PREFIX if args.title_prefix is None else args.title_prefix
+            ),
+            blocked_words=list(args.blocked_word or []),
         )
     except CnError as exc:
         print(f"上架流程中断: {exc}", file=sys.stderr)
@@ -238,6 +243,14 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--pattern", action="append", required=True, help="印花图路径,可重复")
     run.add_argument("--base-title", required=True, help="AI 标题的基础词")
     run.add_argument("--store-id", type=int, action="append", default=None)
+    run.add_argument(
+        "--title-prefix",
+        default=None,
+        help=f"标题前缀(默认 {DEFAULT_TITLE_PREFIX};传空串表示不要前缀)",
+    )
+    run.add_argument(
+        "--blocked-word", action="append", default=None, help="违禁词,可重复"
+    )
     run.set_defaults(func=_cmd_run)
 
     publish = sub.add_parser("publish", help="对已有任务执行真实发布(需 --confirm-publish)")

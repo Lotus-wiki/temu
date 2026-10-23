@@ -41,6 +41,11 @@ def run_one(
     pattern_paths: list[Path],
     base_title: str,
     store_ids: list[int] | None = None,
+    title_prefix: str = "",
+    title_suffix: str = "",
+    blocked_words: list[str] | None = None,
+    sku_ids: tuple[int, ...] | None = None,
+    batch_id: int | None = None,
 ) -> RunResult:
     """跑到"待发布"为止。绝不调用 publish_start —— 那是人的决定。"""
     if not pattern_paths:
@@ -48,7 +53,7 @@ def run_one(
     if len(pattern_paths) > MAX_PATTERN_IMAGES:
         raise CnError(0, f"单次最多 {MAX_PATTERN_IMAGES} 张印花图,当前 {len(pattern_paths)} 张")
 
-    job_id = reports.create_job(goods_id, preset_id, str(pattern_paths[0]))
+    job_id = reports.create_job(goods_id, preset_id, str(pattern_paths[0]), batch_id=batch_id)
     try:
         reports.add_event(job_id, "upload", f"{len(pattern_paths)} 张")
         images = upload_patterns(client, list(pattern_paths))
@@ -59,7 +64,15 @@ def run_one(
         )
 
         reports.add_event(job_id, "title", f"{len(images)} 张")
-        rows = client.generate_titles(goods_id, images, base_title)
+        # 前缀/后缀/违禁词一律作为参数交给平台,本地不拼进标题字符串
+        rows = client.generate_titles(
+            goods_id,
+            images,
+            base_title,
+            prefix=title_prefix,
+            suffix=title_suffix,
+            blocked_words=blocked_words,
+        )
         expected = [image.picture_no for image in images]
         problems = check_rows(rows, expected)
         if problems:

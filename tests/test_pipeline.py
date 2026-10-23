@@ -22,8 +22,19 @@ def _json(name: str) -> dict:
 _PICTURE_NOS = ["TJ261023G222TX158AGY", "TJ261023G222TX12QE4H"]
 
 
-def _scripted_client(calls: list[str], *, bad_title: bool = False, publish_done: bool = False):
-    """按路径分派,返回夹具里那份真实形状的响应。"""
+def _scripted_client(
+    calls: list[str],
+    *,
+    bad_title: bool = False,
+    publish_done: bool = False,
+    on_title=None,
+    fail_second_title: bool = False,
+):
+    """按路径分派,返回夹具里那份真实形状的响应。
+
+    on_title:收到标题请求体时回调(用于断言前缀/违禁词确实发出去了)。
+    fail_second_title:第二次及以后的标题请求返回 success=False(串行失败隔离用)。
+    """
     title_data = _json("title_generate.response.json")
     if bad_title:
         for row in title_data["data"]["rows"]:
@@ -51,6 +62,7 @@ def _scripted_client(calls: list[str], *, bad_title: bool = False, publish_done:
     # 真实流转:发布前 WAIT_PUBLISH,publish-start 之后才 SUCCESS。
     # publish_done=True 表示"这个任务在平台侧已经上架过了"(用于防重入用例)。
     state = {"published": publish_done}
+    title_calls = {"n": 0}
 
     storage = _json("gallery_storage.response.json")
     shelf_init = _json("shelf_init.response.json")
@@ -112,11 +124,18 @@ def _scripted_client(calls: list[str], *, bad_title: bool = False, publish_done:
         if url.host == "oss.example":
             return httpx.Response(200)
         if path.endswith("/merchant/selection/shelf/title/generate"):
+            body = json.loads(request.content)
+            title_calls["n"] += 1
+            if on_title is not None:
+                on_title(body)
             # 真实接口只为本次这些图案返回标题,所以按本次图号裁剪夹具
             rows = [row for row in title_data["data"]["rows"] if row["pictureNo"] in set(confirmed)]
-            return httpx.Response(
-                200, json={"code": 0, "data": {"rows": rows or title_data["data"]["rows"][:1]}}
-            )
+            rows = rows or title_data["data"]["rows"][:1]
+            if fail_second_title and title_calls["n"] >= 2:
+                rows = [
+                    {**row, "success": False, "errorMessage": "生成失败"} for row in rows
+                ]
+            return httpx.Response(200, json={"code": 0, "data": {"rows": rows}})
         if path.endswith("/merchant/selection/shelf/init"):
             return httpx.Response(200, json=shelf_init)
         if path.endswith("/merchant/selection/shelf/preset/detail"):
@@ -228,6 +247,96 @@ def test_publish_and_wait_calls_publish_start_with_confirmation(tmp_path):
     job = reports.get_job(job_id)
     assert job["phase"] == PHASE_SUCCESS
     assert job["spu_list"] == "54573174625,57811207982"
+
+
+def test_run_one_sends_title_prefix_and_blocked_words(tmp_path):
+    seen: dict = {}
+    client = _scripted_client([], on_title=lambda body: seen.update(body))
+    run_one(
+        client,
+        ReportStore(tmp_path / "r.db"),
+        goods_id=96,
+        preset_id=1208,
+        pattern_paths=[_tiny_png(tmp_path / "p.png")],
+        base_title="化妆包",
+        title_prefix="【JIT】",
+        blocked_words=["促销"],
+    )
+    assert seen["titlePrefix"] == "【JIT】"
+    assert seen["blockedWords"] == ["促销"]
+
+
+def test_run_one_defaults_to_empty_prefix(tmp_path):
+    """不传前缀就发空串,绝不在本地拼。"""
+    seen: dict = {}
+    client = _scripted_client([], on_title=lambda body: seen.update(body))
+    run_one(
+        client,
+        ReportStore(tmp_path / "r.db"),
+        goods_id=96,
+        preset_id=1208,
+        pattern_paths=[_tiny_png(tmp_path / "p.png")],
+        base_title="x",
+    )
+    assert seen["titlePrefix"] == ""
+    assert seen["blockedWords"] == []
+
+
+def test_cli_run_defaults_to_jit_prefix(tmp_path, monkeypatch):
+    seen: dict = {}
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        cli,
+        "_make_client",
+        lambda: _scripted_client([], on_title=lambda body: seen.update(body)),
+    )
+    rc = cli.main(
+        [
+            "run",
+            "--goods-id",
+            "96",
+            "--preset-id",
+            "1208",
+            "--pattern",
+            str(_tiny_png(tmp_path / "p.png")),
+            "--base-title",
+            "x",
+        ]
+    )
+    assert rc == 0
+    assert seen["titlePrefix"] == "【JIT】"
+
+
+def test_cli_run_accepts_prefix_and_blocked_words(tmp_path, monkeypatch):
+    seen: dict = {}
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        cli,
+        "_make_client",
+        lambda: _scripted_client([], on_title=lambda body: seen.update(body)),
+    )
+    rc = cli.main(
+        [
+            "run",
+            "--goods-id",
+            "96",
+            "--preset-id",
+            "1208",
+            "--pattern",
+            str(_tiny_png(tmp_path / "p.png")),
+            "--base-title",
+            "x",
+            "--title-prefix",
+            "",
+            "--blocked-word",
+            "促销",
+            "--blocked-word",
+            "包邮",
+        ]
+    )
+    assert rc == 0
+    assert seen["titlePrefix"] == ""  # 显式传空串表示不要前缀
+    assert seen["blockedWords"] == ["促销", "包邮"]
 
 
 def test_cli_run_prints_task_and_next_step(tmp_path, monkeypatch, capsys):
