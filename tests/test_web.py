@@ -598,3 +598,41 @@ def test_runner_shutdown_finishes_queued_batch(tmp_path):
     finally:
         runner.shutdown(timeout=30)
     assert reports.get_batch(batch_id)["status"] == "DONE"
+
+
+def test_runner_marks_batch_failed_when_login_missing(tmp_path):
+    """没登录时 SystemExit 会带走工作线程;必须先把批次标 FAILED 再退。"""
+    reports = ReportStore(tmp_path / "r.db")
+
+    def no_login():
+        raise SystemExit("未找到 token")
+
+    runner = BatchRunner(reports, no_login)
+    try:
+        batch_id = runner.submit(
+            goods_id=96,
+            preset_id=1208,
+            base_title="x",
+            pattern_paths=[_tiny_png(tmp_path / "p.png")],
+        )
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if reports.get_batch(batch_id)["status"] == "FAILED":
+                break
+            time.sleep(0.02)
+    finally:
+        runner.shutdown(timeout=10)
+
+    assert reports.get_batch(batch_id)["status"] == "FAILED"
+    # 线程还活着:下一个批次能正常跑完
+    runner2 = BatchRunner(reports, lambda: _scripted_client([]))
+    try:
+        ok_id = runner2.submit(
+            goods_id=96,
+            preset_id=1208,
+            base_title="x",
+            pattern_paths=[_tiny_png(tmp_path / "q.png")],
+        )
+    finally:
+        runner2.shutdown(timeout=30)
+    assert reports.get_batch(ok_id)["status"] == "DONE"

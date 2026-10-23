@@ -97,7 +97,14 @@ class BatchRunner:
                 self._queue.task_done()
 
     def _execute(self, request: RunRequest) -> None:
-        client = self._client_factory()
+        try:
+            client = self._client_factory()
+        except SystemExit as exc:
+            # 没登录时 _make_client 直接 SystemExit;它继承 BaseException,
+            # 不接住会把整个工作线程带走,批次永远停在 RUNNING。
+            print(f"批次 {request.batch_id} 无法启动:{exc}", file=sys.stderr)
+            self._reports.update_batch(request.batch_id, status="FAILED")
+            return
         try:
             run_batch(
                 client,
