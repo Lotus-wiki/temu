@@ -32,7 +32,7 @@ MAX_PATTERN_BYTES = 12 * 1024 * 1024
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 # 白名单查表,不做任何路径拼接,天然挡住 ../ 之类的遍历
-STATIC_FILES = {"app.js", "app.css", "favicon.svg"}
+STATIC_FILES = {"app.js", "app.css"}
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
 
@@ -457,8 +457,6 @@ def _content_type_for(name: str) -> str:
         return "application/javascript; charset=utf-8"
     if name.endswith(".css"):
         return "text/css; charset=utf-8"
-    if name.endswith(".svg"):
-        return "image/svg+xml"
     return "application/octet-stream"
 
 
