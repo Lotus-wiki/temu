@@ -1,0 +1,622 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "tabs": [
+      {
+        "code": "ALL",
+        "name": "全部",
+        "count": 20
+      },
+      {
+        "code": "REVIEW_FIRST",
+        "name": "先套图，后上架",
+        "count": 0
+      },
+      {
+        "code": "PROCESSING",
+        "name": "处理中",
+        "count": 0
+      },
+      {
+        "code": "SUCCESS",
+        "name": "上架成功",
+        "count": 20
+      },
+      {
+        "code": "EXCEPTION",
+        "name": "异常",
+        "count": 0
+      }
+    ],
+    "page": {
+      "pageNo": 1,
+      "pageSize": 5,
+      "total": 20,
+      "records": [
+        {
+          "taskId": 20562,
+          "taskNo": "SST202610231123184006978",
+          "submitBatchNo": "SSB202610231123183996203",
+          "storeId": 1216,
+          "storeName": "SolarTerms",
+          "platformCode": "TEMU",
+          "platformName": "Temu全托管",
+          "platformLogoObjectKey": "public/prod/site/platform/logo/202605/27/1/e0bc9df9-df54-4646-adac-92b63376c8f2.png",
+          "publishMode": "IMMEDIATE",
+          "publishModeText": "立即上架",
+          "goodsId": 96,
+          "goodsTitle": "1PC  罗尔尼  化妆包",
+          "goodsImageObjectKey": "v2/product/goods-image/2026/10/20/a0deb022-3f41-4327-9fde-c41e57f4dfad.jpg",
+          "supplyPriceText": "3",
+          "templateImageObjectKeys": [
+            "render-result/20562/2276897/22475116_53d7630ff3dc.jpg",
+            "render-result/20562/2276898/22475125_f7f06b0a753b.jpg",
+            "render-result/20562/2276897/22475108_53d7630ff3dc.jpg",
+            "render-result/20562/2276898/22475117_f7f06b0a753b.jpg"
+          ],
+          "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/21/e1532143-fc48-4de2-9d7f-dbefbc7bc9a5.png",
+          "templateImages": [
+            {
+              "imageId": 22475116,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+              "sliceIndex": 3,
+              "sortNo": 0
+            },
+            {
+              "imageId": 22475108,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/90c90789-e5dc-413f-8b08-57ee1d4f9282.png",
+              "sliceIndex": 1,
+              "sortNo": 1
+            },
+            {
+              "imageId": 22475109,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/57bd1e33-de77-4140-89df-43ca191cf62d.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 22475110,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+              "sliceIndex": 3,
+              "sortNo": 3
+            },
+            {
+              "imageId": 22475111,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/18240fb4-4eba-4338-a52f-df0412c84a88.png",
+              "sliceIndex": 4,
+              "sortNo": 4
+            },
+            {
+              "imageId": 22475112,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/ed9b6963-574e-48fb-b625-df02b50745ca.png",
+              "sliceIndex": 5,
+              "sortNo": 5
+            },
+            {
+              "imageId": 22475113,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/4fb562a9-de62-42a3-8049-a0dd1cacb0b2.png",
+              "sliceIndex": 6,
+              "sortNo": 6
+            },
+            {
+              "imageId": 22475114,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/59688fd1-d6d4-4977-b959-b693a032da33.png",
+              "sliceIndex": 7,
+              "sortNo": 7
+            },
+            {
+              "imageId": 22475115,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/eefa33da-8aaf-4cf9-83ac-e697da4f7707.png",
+              "sliceIndex": 8,
+              "sortNo": 8
+            }
+          ],
+          "mockupSuccessCount": 2,
+          "publishSuccessCount": 2,
+          "listingStatus": "SUCCESS",
+          "tabCode": "SUCCESS",
+          "creatorName": "zeronez",
+          "taskTypeText": "选品上架",
+          "status": 1,
+          "processStatus": 1,
+          "totalCount": 2,
+          "successCount": 2,
+          "failedCount": 0,
+          "updateTime": "2026-10-23 11:28:35",
+          "createTime": "2026-10-23 11:23:18",
+          "mockupTime": "2026-10-23 11:24:02",
+          "publishTime": "2026-10-23 11:28:35",
+          "content": "上架成功"
+        },
+        {
+          "taskId": 20210,
+          "taskNo": "SST202610221625360947393",
+          "submitBatchNo": "SSB202610221625360937528",
+          "storeId": 1216,
+          "storeName": "SolarTerms",
+          "platformCode": "TEMU",
+          "platformName": "Temu全托管",
+          "platformLogoObjectKey": "public/prod/site/platform/logo/202605/27/1/e0bc9df9-df54-4646-adac-92b63376c8f2.png",
+          "publishMode": "IMMEDIATE",
+          "publishModeText": "立即上架",
+          "goodsId": 95,
+          "goodsTitle": "0.8cm 厚  法兰绒  矩形地垫",
+          "goodsImageObjectKey": "v2/product/goods-image/2026/09/08/8c8bef32-1e90-4fb6-b92b-3da361558c4d.png",
+          "supplyPriceText": "4.56,54.72",
+          "templateImageObjectKeys": [
+            "render-result/20210/2239088/22107400_d84b0bf755a5.jpg",
+            "render-result/20210/2239088/22107409_d84b0bf755a5.jpg",
+            "render-result/20210/2239088/22107401_d84b0bf755a5.jpg",
+            "render-result/20210/2239088/22107410_d84b0bf755a5.jpg"
+          ],
+          "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/22/a5879d46-ef02-4d5f-abea-22dbeb433031.png",
+          "templateImages": [
+            {
+              "imageId": 22107400,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/528b69a7-8ce6-468d-8900-37770361113e.png",
+              "sliceIndex": 1,
+              "sortNo": 1
+            },
+            {
+              "imageId": 22107409,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/c76c7c42-e2d7-4b36-8539-0e558b26fb0d.png",
+              "sliceIndex": 1,
+              "sortNo": 1
+            },
+            {
+              "imageId": 22107401,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/2a37b74b-14a7-4299-9a63-1293c92c33a0.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 22107410,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/6d3ebb58-b214-4bfb-9dbd-597873aea455.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 22107402,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/2f2f1d3a-8a96-4b8b-b531-b00ba709b6b2.png",
+              "sliceIndex": 3,
+              "sortNo": 3
+            },
+            {
+              "imageId": 22107411,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/a6bf2bf0-00d9-4b6e-8bcc-be35e9ce5183.png",
+              "sliceIndex": 3,
+              "sortNo": 3
+            },
+            {
+              "imageId": 22107403,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/dc651a56-bd9d-47bd-a959-51223f769c91.png",
+              "sliceIndex": 4,
+              "sortNo": 4
+            },
+            {
+              "imageId": 22107412,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/65fdebfc-1b52-4a92-806f-b9b3165091a9.png",
+              "sliceIndex": 4,
+              "sortNo": 4
+            },
+            {
+              "imageId": 22107404,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/9d18b138-1ca1-460d-8d3b-aa0d40ba4be9.png",
+              "sliceIndex": 5,
+              "sortNo": 5
+            },
+            {
+              "imageId": 22107405,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/42258b00-17c7-41a9-8c0c-9e8da34b5024.png",
+              "sliceIndex": 6,
+              "sortNo": 6
+            },
+            {
+              "imageId": 22107406,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/d8f1c36d-0405-4c1b-b646-92650856f8bc.png",
+              "sliceIndex": 7,
+              "sortNo": 7
+            },
+            {
+              "imageId": 22107407,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/31ccc134-5813-44af-b7e0-8a7574350720.png",
+              "sliceIndex": 8,
+              "sortNo": 8
+            },
+            {
+              "imageId": 22107408,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/22/f2e461d4-ba9b-420f-94de-79bfd90d90f3.png",
+              "sliceIndex": 9,
+              "sortNo": 9
+            }
+          ],
+          "mockupSuccessCount": 1,
+          "publishSuccessCount": 1,
+          "listingStatus": "SUCCESS",
+          "tabCode": "SUCCESS",
+          "creatorName": "zeronez",
+          "taskTypeText": "选品上架",
+          "status": 1,
+          "processStatus": 1,
+          "totalCount": 1,
+          "successCount": 1,
+          "failedCount": 0,
+          "updateTime": "2026-10-22 16:26:17",
+          "createTime": "2026-10-22 16:25:36",
+          "mockupTime": "2026-10-22 16:26:10",
+          "publishTime": "2026-10-22 16:26:17",
+          "content": "上架成功"
+        },
+        {
+          "taskId": 19844,
+          "taskNo": "SST202610212046538067695",
+          "submitBatchNo": "SSB202610212046538052940",
+          "storeId": 1216,
+          "storeName": "SolarTerms",
+          "platformCode": "TEMU",
+          "platformName": "Temu全托管",
+          "platformLogoObjectKey": "public/prod/site/platform/logo/202605/27/1/e0bc9df9-df54-4646-adac-92b63376c8f2.png",
+          "publishMode": "IMMEDIATE",
+          "publishModeText": "立即上架",
+          "goodsId": 96,
+          "goodsTitle": "1PC  罗尔尼  化妆包",
+          "goodsImageObjectKey": "v2/product/goods-image/2026/10/20/a0deb022-3f41-4327-9fde-c41e57f4dfad.jpg",
+          "supplyPriceText": "3",
+          "templateImageObjectKeys": [
+            "render-result/19844/2204783/21770548_751bed0b7c5c.jpg",
+            "render-result/19844/2204784/21770557_28d983dd5ab2.jpg",
+            "render-result/19844/2204785/21770566_63fe0e6998c9.jpg",
+            "render-result/19844/2204786/21770575_d2a1f9fdf808.jpg"
+          ],
+          "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/21/e1532143-fc48-4de2-9d7f-dbefbc7bc9a5.png",
+          "templateImages": [
+            {
+              "imageId": 21770548,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+              "sliceIndex": 3,
+              "sortNo": 0
+            },
+            {
+              "imageId": 21770540,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/90c90789-e5dc-413f-8b08-57ee1d4f9282.png",
+              "sliceIndex": 1,
+              "sortNo": 1
+            },
+            {
+              "imageId": 21770541,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/57bd1e33-de77-4140-89df-43ca191cf62d.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 21770542,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+              "sliceIndex": 3,
+              "sortNo": 3
+            },
+            {
+              "imageId": 21770543,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/18240fb4-4eba-4338-a52f-df0412c84a88.png",
+              "sliceIndex": 4,
+              "sortNo": 4
+            },
+            {
+              "imageId": 21770544,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/ed9b6963-574e-48fb-b625-df02b50745ca.png",
+              "sliceIndex": 5,
+              "sortNo": 5
+            },
+            {
+              "imageId": 21770545,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/4fb562a9-de62-42a3-8049-a0dd1cacb0b2.png",
+              "sliceIndex": 6,
+              "sortNo": 6
+            },
+            {
+              "imageId": 21770546,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/59688fd1-d6d4-4977-b959-b693a032da33.png",
+              "sliceIndex": 7,
+              "sortNo": 7
+            },
+            {
+              "imageId": 21770547,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/21/eefa33da-8aaf-4cf9-83ac-e697da4f7707.png",
+              "sliceIndex": 8,
+              "sortNo": 8
+            }
+          ],
+          "mockupSuccessCount": 7,
+          "publishSuccessCount": 7,
+          "listingStatus": "SUCCESS",
+          "tabCode": "SUCCESS",
+          "creatorName": "zeronez",
+          "taskTypeText": "选品上架",
+          "status": 1,
+          "processStatus": 1,
+          "totalCount": 7,
+          "successCount": 7,
+          "failedCount": 0,
+          "updateTime": "2026-10-21 20:47:40",
+          "createTime": "2026-10-21 20:46:54",
+          "mockupTime": "2026-10-21 20:47:11",
+          "publishTime": "2026-10-21 20:47:40",
+          "content": "上架成功"
+        },
+        {
+          "taskId": 19314,
+          "taskNo": "SST202610201724559649412",
+          "submitBatchNo": "SSB202610201724559629694",
+          "storeId": 1216,
+          "storeName": "SolarTerms",
+          "platformCode": "TEMU",
+          "platformName": "Temu全托管",
+          "platformLogoObjectKey": "public/prod/site/platform/logo/202605/27/1/e0bc9df9-df54-4646-adac-92b63376c8f2.png",
+          "publishMode": "IMMEDIATE",
+          "publishModeText": "立即上架",
+          "goodsId": 96,
+          "goodsTitle": "1PC  罗尔尼  化妆包",
+          "goodsImageObjectKey": "v2/product/goods-image/2026/10/20/a0deb022-3f41-4327-9fde-c41e57f4dfad.jpg",
+          "supplyPriceText": "3",
+          "templateImageObjectKeys": [
+            "render-result/19314/2151188/21239647_63dc3c54b87e.jpg",
+            "render-result/19314/2151189/21239654_f11899c4f9a6.jpg",
+            "render-result/19314/2151190/21239661_6cb976bbcffd.jpg",
+            "render-result/19314/2151191/21239668_b60f91c8879f.jpg"
+          ],
+          "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/04/2c583a34-5d4c-4d01-a4b5-c57ca422f813.png",
+          "templateImages": [
+            {
+              "imageId": 21239647,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/535bdf8d-dffd-40e6-9d93-7e097afa8a81.png",
+              "sliceIndex": 1,
+              "sortNo": 1
+            },
+            {
+              "imageId": 21239648,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/72275c7a-edbc-406e-a2aa-2b380cf0a6bc.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 21239653,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/72275c7a-edbc-406e-a2aa-2b380cf0a6bc.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 21239649,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/e00230ff-4c61-46e0-b061-79425790e0b6.png",
+              "sliceIndex": 3,
+              "sortNo": 3
+            },
+            {
+              "imageId": 21239650,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/662aeb29-a54f-4410-b7e8-c9f326ea10a1.png",
+              "sliceIndex": 4,
+              "sortNo": 4
+            },
+            {
+              "imageId": 21239651,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/ca204ffb-f3c2-4a7f-9d15-2c45547ff379.png",
+              "sliceIndex": 5,
+              "sortNo": 5
+            },
+            {
+              "imageId": 21239652,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/04/a2d74d84-693f-4880-bf3d-f17ac7256562.png",
+              "sliceIndex": 6,
+              "sortNo": 6
+            }
+          ],
+          "mockupSuccessCount": 16,
+          "publishSuccessCount": 16,
+          "listingStatus": "SUCCESS",
+          "tabCode": "SUCCESS",
+          "creatorName": "zeronez",
+          "taskTypeText": "选品上架",
+          "status": 1,
+          "processStatus": 1,
+          "totalCount": 16,
+          "successCount": 16,
+          "failedCount": 0,
+          "updateTime": "2026-10-20 17:28:45",
+          "createTime": "2026-10-20 17:24:56",
+          "mockupTime": "2026-10-20 17:28:24",
+          "publishTime": "2026-10-20 17:28:45",
+          "content": "上架成功"
+        },
+        {
+          "taskId": 16333,
+          "taskNo": "SST202610121728455353428",
+          "submitBatchNo": "SSB202610121728455346377",
+          "storeId": 1216,
+          "storeName": "SolarTerms",
+          "platformCode": "TEMU",
+          "platformName": "Temu全托管",
+          "platformLogoObjectKey": "public/prod/site/platform/logo/202605/27/1/e0bc9df9-df54-4646-adac-92b63376c8f2.png",
+          "publishMode": "IMMEDIATE",
+          "publishModeText": "立即上架",
+          "goodsId": 96,
+          "goodsTitle": "1PC  罗尔尼  化妆包",
+          "goodsImageObjectKey": "v2/product/goods-image/2026/10/20/a0deb022-3f41-4327-9fde-c41e57f4dfad.jpg",
+          "supplyPriceText": "3",
+          "templateImageObjectKeys": [
+            "render-result/16333/1791390/17515562_570aa89c421f.jpg",
+            "render-result/16333/1791391/17515571_8f865d13a45f.jpg",
+            "render-result/16333/1791392/17515580_1fb1582e8c6a.jpg",
+            "render-result/16333/1791393/17515589_e87af386823e.jpg"
+          ],
+          "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/10/13a8eec5-4247-47b6-8e00-99d9d3021789.png",
+          "templateImages": [
+            {
+              "imageId": 17515562,
+              "imageType": "SKU_PREVIEW",
+              "imageTypeText": "SKU预览图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/db5a6d4a-6233-4cd6-8514-006c77c380b7.png",
+              "sliceIndex": 1,
+              "sortNo": 0
+            },
+            {
+              "imageId": 17515554,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/82408dba-3d72-400c-b2da-c39b9db87f0c.png",
+              "sliceIndex": 1,
+              "sortNo": 1
+            },
+            {
+              "imageId": 17515555,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/97059d37-a1a4-4f4f-8e12-fc593eedcb0a.png",
+              "sliceIndex": 2,
+              "sortNo": 2
+            },
+            {
+              "imageId": 17515556,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/e4525f15-ac0a-4e48-9aa6-d7b0bef9eb55.png",
+              "sliceIndex": 3,
+              "sortNo": 3
+            },
+            {
+              "imageId": 17515557,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/145b8be7-ff17-4df3-bc14-e1c9c8a2573c.png",
+              "sliceIndex": 4,
+              "sortNo": 4
+            },
+            {
+              "imageId": 17515558,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/130e7c01-0e53-4ad7-b8e0-ec7a603623fc.png",
+              "sliceIndex": 5,
+              "sortNo": 5
+            },
+            {
+              "imageId": 17515559,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/2b7818ed-5af5-4fbd-a9ad-9aab419e5315.png",
+              "sliceIndex": 6,
+              "sortNo": 6
+            },
+            {
+              "imageId": 17515560,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/4c4ffbea-a10b-4477-b3e1-b445ae1b8a85.png",
+              "sliceIndex": 7,
+              "sortNo": 7
+            },
+            {
+              "imageId": 17515561,
+              "imageType": "CAROUSEL",
+              "imageTypeText": "轮播图",
+              "objectKey": "v2/mockup/template-preview/2026/10/10/ad8b58da-8829-4d8b-b0f0-2a5b2fc31f69.png",
+              "sliceIndex": 8,
+              "sortNo": 8
+            }
+          ],
+          "mockupSuccessCount": 5,
+          "publishSuccessCount": 5,
+          "listingStatus": "SUCCESS",
+          "tabCode": "SUCCESS",
+          "creatorName": "zeronez",
+          "taskTypeText": "选品上架",
+          "status": 1,
+          "processStatus": 1,
+          "totalCount": 5,
+          "successCount": 5,
+          "failedCount": 0,
+          "updateTime": "2026-10-12 17:31:25",
+          "createTime": "2026-10-12 17:28:46",
+          "mockupTime": "2026-10-12 17:29:28",
+          "publishTime": "2026-10-12 17:31:25",
+          "content": "上架成功"
+        }
+      ],
+      "empty": false
+    }
+  }
+}

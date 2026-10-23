@@ -1,0 +1,166 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "folders": [
+      {
+        "id": 7730,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-20",
+        "depth": 1,
+        "updateTime": "2026-10-20 16:21:33",
+        "children": []
+      },
+      {
+        "id": 6709,
+        "parentId": 0,
+        "folderName": "厨房巾",
+        "depth": 1,
+        "updateTime": "2026-10-14 10:28:47",
+        "children": []
+      },
+      {
+        "id": 6242,
+        "parentId": 0,
+        "folderName": "感恩节 2026-10-11",
+        "depth": 1,
+        "updateTime": "2026-10-11 14:52:04",
+        "children": []
+      },
+      {
+        "id": 6061,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-10",
+        "depth": 1,
+        "updateTime": "2026-10-10 11:57:07",
+        "children": []
+      },
+      {
+        "id": 5871,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-8-2",
+        "depth": 1,
+        "updateTime": "2026-10-08 22:18:49",
+        "children": []
+      },
+      {
+        "id": 5838,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-8-1",
+        "depth": 1,
+        "updateTime": "2026-10-08 19:27:31",
+        "children": []
+      },
+      {
+        "id": 5788,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-8",
+        "depth": 1,
+        "updateTime": "2026-10-08 15:08:58",
+        "children": []
+      },
+      {
+        "id": 5616,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-6",
+        "depth": 1,
+        "updateTime": "2026-10-06 17:59:49",
+        "children": []
+      },
+      {
+        "id": 5553,
+        "parentId": 0,
+        "folderName": "圣诞节一",
+        "depth": 1,
+        "updateTime": "2026-10-05 23:22:17",
+        "children": []
+      },
+      {
+        "id": 5524,
+        "parentId": 0,
+        "folderName": "化妆包2026-10-5",
+        "depth": 1,
+        "updateTime": "2026-10-05 19:43:26",
+        "children": []
+      },
+      {
+        "id": 5415,
+        "parentId": 0,
+        "folderName": "化妆包",
+        "depth": 1,
+        "updateTime": "2026-10-04 20:11:54",
+        "children": []
+      }
+    ],
+    "images": [
+      {
+        "galleryImageId": 2404343,
+        "folderId": 0,
+        "pictureNo": "TJ261023G22DWD4HDYBM",
+        "originalFileName": "202610230006.png",
+        "objectKey": "v2/gallery/image/user/3971/2026/10/23/62d1f6c0-d81b-4d46-8d3b-d6f6e71fe72f.png",
+        "imageUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/gallery/image/user/3971/2026/10/23/62d1f6c0-d81b-4d46-8d3b-d6f6e71fe72f.png",
+        "contentType": "image/png",
+        "fileSize": 4558136,
+        "width": 1920,
+        "height": 1280,
+        "updateTime": "2026-10-23 13:24:57"
+      },
+      {
+        "galleryImageId": 2404342,
+        "folderId": 0,
+        "pictureNo": "TJ261023G22DWD4EW1Z6",
+        "originalFileName": "202610230005.png",
+        "objectKey": "v2/gallery/image/user/3971/2026/10/23/bbd4fc02-571c-4f44-bad2-2012991aea63.png",
+        "imageUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/gallery/image/user/3971/2026/10/23/bbd4fc02-571c-4f44-bad2-2012991aea63.png",
+        "contentType": "image/png",
+        "fileSize": 2557105,
+        "width": 1920,
+        "height": 1280,
+        "updateTime": "2026-10-23 13:24:57"
+      },
+      {
+        "galleryImageId": 2403301,
+        "folderId": 0,
+        "pictureNo": "TJ261023G222TX158AGY",
+        "originalFileName": "202610230004.png",
+        "objectKey": "v2/gallery/image/user/3971/2026/10/23/dcab0207-324d-418c-887b-7d09cbee342a.png",
+        "imageUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/gallery/image/user/3971/2026/10/23/dcab0207-324d-418c-887b-7d09cbee342a.png",
+        "contentType": "image/png",
+        "fileSize": 3275342,
+        "width": 1920,
+        "height": 1280,
+        "updateTime": "2026-10-23 11:20:52"
+      },
+      {
+        "galleryImageId": 2403300,
+        "folderId": 0,
+        "pictureNo": "TJ261023G222TX12QE4H",
+        "originalFileName": "202610230003.png",
+        "objectKey": "v2/gallery/image/user/3971/2026/10/23/a0d524d8-0ff9-4100-a201-f807894f74b3.png",
+        "imageUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/gallery/image/user/3971/2026/10/23/a0d524d8-0ff9-4100-a201-f807894f74b3.png",
+        "contentType": "image/png",
+        "fileSize": 4778743,
+        "width": 1920,
+        "height": 1280,
+        "updateTime": "2026-10-23 11:20:52"
+      },
+      {
+        "galleryImageId": 2398805,
+        "folderId": 0,
+        "pictureNo": "TJ261023G21U4U8K67LT",
+        "originalFileName": "202610230002.png",
+        "objectKey": "v2/gallery/image/user/3971/2026/10/23/24eedcb7-84a7-4d62-9480-ae5100502450.png",
+        "imageUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/gallery/image/user/3971/2026/10/23/24eedcb7-84a7-4d62-9480-ae5100502450.png",
+        "contentType": "image/png",
+        "fileSize": 3570469,
+        "width": 9000,
+        "height": 6000,
+        "updateTime": "2026-10-23 09:43:23"
+      }
+    ],
+    "pageNo": 1,
+    "pageSize": 5,
+    "total": 103
+  }
+}

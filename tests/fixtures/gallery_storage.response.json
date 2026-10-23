@@ -1,0 +1,14 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "quotaBytes": 10737418240,
+    "usedBytes": 1667929037,
+    "availableBytes": 9069489203,
+    "usagePercent": 15.53,
+    "expansionEnabled": true,
+    "freeQuotaBytes": 10737418240,
+    "paidQuotaBytes": 0,
+    "plans": []
+  }
+}

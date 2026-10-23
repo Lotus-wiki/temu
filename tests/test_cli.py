@@ -3,6 +3,36 @@ import json
 from temu_pod import cli
 
 
+def test_token_refresh_callback_reuses_the_store(tmp_path, monkeypatch):
+    """续期回调不该再建一个 Store:每次构造都会 mkdir + 跑建表 SQL。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    from temu_pod.models import Tokens
+    from temu_pod.store import Store
+
+    Store(tmp_path / "temu-pod.db").save_tokens("default", Tokens("a", "r"))
+
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, tokens, on_tokens):
+            captured["on_tokens"] = on_tokens
+
+    real_store = cli.Store
+    built = []
+
+    def counting_store(path):
+        built.append(path)
+        return real_store(path)
+
+    monkeypatch.setattr(cli, "CnClient", FakeClient)
+    monkeypatch.setattr(cli, "Store", counting_store)
+    cli._make_client()
+    built.clear()  # 构造客户端时建一次是应该的
+    captured["on_tokens"](Tokens("b", "r2"))
+    assert built == []
+    assert real_store(tmp_path / "temu-pod.db").load_tokens("default").access_token == "b"
+
+
 def test_login_saves_tokens(tmp_path, monkeypatch):
     monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
     token_file = tmp_path / "tok.json"

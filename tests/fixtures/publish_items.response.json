@@ -1,0 +1,348 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "pageNo": 1,
+    "pageSize": 20,
+    "total": 2,
+    "records": [
+      {
+        "subTaskId": 2276898,
+        "taskId": 20562,
+        "storeName": "SolarTerms",
+        "spu": "54573174625",
+        "templateImageObjectKeys": [
+          "render-result/20562/2276898/22475125_f7f06b0a753b.jpg",
+          "render-result/20562/2276898/22475117_f7f06b0a753b.jpg",
+          "render-result/20562/2276898/22475118_f7f06b0a753b.jpg",
+          "render-result/20562/2276898/22475119_f7f06b0a753b.jpg"
+        ],
+        "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/21/e1532143-fc48-4de2-9d7f-dbefbc7bc9a5.png",
+        "productionImageObjectKey": "v2/gallery/image/user/3971/2026/10/23/a0d524d8-0ff9-4100-a201-f807894f74b3.png",
+        "previewImageObjectKey": "render-result/20562/2276898/22475125_f7f06b0a753b.jpg",
+        "templateImages": [
+          {
+            "imageId": 22475125,
+            "imageType": "SKU_PREVIEW",
+            "imageTypeText": "SKU预览图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+            "sliceIndex": 3,
+            "sortNo": 0
+          },
+          {
+            "imageId": 22475117,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/90c90789-e5dc-413f-8b08-57ee1d4f9282.png",
+            "sliceIndex": 1,
+            "sortNo": 1
+          },
+          {
+            "imageId": 22475118,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/57bd1e33-de77-4140-89df-43ca191cf62d.png",
+            "sliceIndex": 2,
+            "sortNo": 2
+          },
+          {
+            "imageId": 22475119,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+            "sliceIndex": 3,
+            "sortNo": 3
+          },
+          {
+            "imageId": 22475120,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/18240fb4-4eba-4338-a52f-df0412c84a88.png",
+            "sliceIndex": 4,
+            "sortNo": 4
+          },
+          {
+            "imageId": 22475121,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/ed9b6963-574e-48fb-b625-df02b50745ca.png",
+            "sliceIndex": 5,
+            "sortNo": 5
+          },
+          {
+            "imageId": 22475122,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/4fb562a9-de62-42a3-8049-a0dd1cacb0b2.png",
+            "sliceIndex": 6,
+            "sortNo": 6
+          },
+          {
+            "imageId": 22475123,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/59688fd1-d6d4-4977-b959-b693a032da33.png",
+            "sliceIndex": 7,
+            "sortNo": 7
+          },
+          {
+            "imageId": 22475124,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/eefa33da-8aaf-4cf9-83ac-e697da4f7707.png",
+            "sliceIndex": 8,
+            "sortNo": 8
+          }
+        ],
+        "mockupImages": [
+          {
+            "imageId": 22475125,
+            "imageType": "SKU_PREVIEW",
+            "imageTypeText": "SKU预览图",
+            "objectKey": "render-result/20562/2276898/22475125_f7f06b0a753b.jpg",
+            "sliceIndex": 3,
+            "sortNo": 0
+          },
+          {
+            "imageId": 22475117,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475117_f7f06b0a753b.jpg",
+            "sliceIndex": 1,
+            "sortNo": 1
+          },
+          {
+            "imageId": 22475118,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475118_f7f06b0a753b.jpg",
+            "sliceIndex": 2,
+            "sortNo": 2
+          },
+          {
+            "imageId": 22475119,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475119_f7f06b0a753b.jpg",
+            "sliceIndex": 3,
+            "sortNo": 3
+          },
+          {
+            "imageId": 22475120,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475120_f7f06b0a753b.jpg",
+            "sliceIndex": 4,
+            "sortNo": 4
+          },
+          {
+            "imageId": 22475121,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475121_f7f06b0a753b.jpg",
+            "sliceIndex": 5,
+            "sortNo": 5
+          },
+          {
+            "imageId": 22475122,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475122_f7f06b0a753b.jpg",
+            "sliceIndex": 6,
+            "sortNo": 6
+          },
+          {
+            "imageId": 22475123,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475123_f7f06b0a753b.jpg",
+            "sliceIndex": 7,
+            "sortNo": 7
+          },
+          {
+            "imageId": 22475124,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276898/22475124_f7f06b0a753b.jpg",
+            "sliceIndex": 8,
+            "sortNo": 8
+          }
+        ],
+        "goodsTitle": "【JIT】化妆包-柔美复古花卉印花设计，粉白蓝三色交织，优雅浪漫风格，适用于日常通勤、约会、春夏季出行及花园派对场景",
+        "supplyPriceText": "9.9",
+        "status": 4,
+        "statusText": "上架成功",
+        "errorMessage": null
+      },
+      {
+        "subTaskId": 2276897,
+        "taskId": 20562,
+        "storeName": "SolarTerms",
+        "spu": "57811207982",
+        "templateImageObjectKeys": [
+          "render-result/20562/2276897/22475116_53d7630ff3dc.jpg",
+          "render-result/20562/2276897/22475108_53d7630ff3dc.jpg",
+          "render-result/20562/2276897/22475109_53d7630ff3dc.jpg",
+          "render-result/20562/2276897/22475110_53d7630ff3dc.jpg"
+        ],
+        "templatePreviewObjectKey": "v2/mockup/template-preview/2026/10/21/e1532143-fc48-4de2-9d7f-dbefbc7bc9a5.png",
+        "productionImageObjectKey": "v2/gallery/image/user/3971/2026/10/23/dcab0207-324d-418c-887b-7d09cbee342a.png",
+        "previewImageObjectKey": "render-result/20562/2276897/22475116_53d7630ff3dc.jpg",
+        "templateImages": [
+          {
+            "imageId": 22475116,
+            "imageType": "SKU_PREVIEW",
+            "imageTypeText": "SKU预览图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+            "sliceIndex": 3,
+            "sortNo": 0
+          },
+          {
+            "imageId": 22475108,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/90c90789-e5dc-413f-8b08-57ee1d4f9282.png",
+            "sliceIndex": 1,
+            "sortNo": 1
+          },
+          {
+            "imageId": 22475109,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/57bd1e33-de77-4140-89df-43ca191cf62d.png",
+            "sliceIndex": 2,
+            "sortNo": 2
+          },
+          {
+            "imageId": 22475110,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/657fbf09-f3fd-43d5-90b4-f90ba1af96c1.png",
+            "sliceIndex": 3,
+            "sortNo": 3
+          },
+          {
+            "imageId": 22475111,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/18240fb4-4eba-4338-a52f-df0412c84a88.png",
+            "sliceIndex": 4,
+            "sortNo": 4
+          },
+          {
+            "imageId": 22475112,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/ed9b6963-574e-48fb-b625-df02b50745ca.png",
+            "sliceIndex": 5,
+            "sortNo": 5
+          },
+          {
+            "imageId": 22475113,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/4fb562a9-de62-42a3-8049-a0dd1cacb0b2.png",
+            "sliceIndex": 6,
+            "sortNo": 6
+          },
+          {
+            "imageId": 22475114,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/59688fd1-d6d4-4977-b959-b693a032da33.png",
+            "sliceIndex": 7,
+            "sortNo": 7
+          },
+          {
+            "imageId": 22475115,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "v2/mockup/template-preview/2026/10/21/eefa33da-8aaf-4cf9-83ac-e697da4f7707.png",
+            "sliceIndex": 8,
+            "sortNo": 8
+          }
+        ],
+        "mockupImages": [
+          {
+            "imageId": 22475116,
+            "imageType": "SKU_PREVIEW",
+            "imageTypeText": "SKU预览图",
+            "objectKey": "render-result/20562/2276897/22475116_53d7630ff3dc.jpg",
+            "sliceIndex": 3,
+            "sortNo": 0
+          },
+          {
+            "imageId": 22475108,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475108_53d7630ff3dc.jpg",
+            "sliceIndex": 1,
+            "sortNo": 1
+          },
+          {
+            "imageId": 22475109,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475109_53d7630ff3dc.jpg",
+            "sliceIndex": 2,
+            "sortNo": 2
+          },
+          {
+            "imageId": 22475110,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475110_53d7630ff3dc.jpg",
+            "sliceIndex": 3,
+            "sortNo": 3
+          },
+          {
+            "imageId": 22475111,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475111_53d7630ff3dc.jpg",
+            "sliceIndex": 4,
+            "sortNo": 4
+          },
+          {
+            "imageId": 22475112,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475112_53d7630ff3dc.jpg",
+            "sliceIndex": 5,
+            "sortNo": 5
+          },
+          {
+            "imageId": 22475113,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475113_53d7630ff3dc.jpg",
+            "sliceIndex": 6,
+            "sortNo": 6
+          },
+          {
+            "imageId": 22475114,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475114_53d7630ff3dc.jpg",
+            "sliceIndex": 7,
+            "sortNo": 7
+          },
+          {
+            "imageId": 22475115,
+            "imageType": "CAROUSEL",
+            "imageTypeText": "轮播图",
+            "objectKey": "render-result/20562/2276897/22475115_53d7630ff3dc.jpg",
+            "sliceIndex": 8,
+            "sortNo": 8
+          }
+        ],
+        "goodsTitle": "【JIT】化妆包-可爱猫咪跳跃栅栏印花设计，搭配小花与爪印元素，柔和米色背景，清新田园风格，适合日常通勤、闺蜜出游、春日野餐及宠物爱好者使用",
+        "supplyPriceText": "9.9",
+        "status": 4,
+        "statusText": "上架成功",
+        "errorMessage": null
+      }
+    ],
+    "empty": false
+  }
+}

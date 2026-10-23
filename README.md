@@ -1,6 +1,14 @@
 # temu-pod
 
-Temu 全托管 POD 自动上架系统的本地工具层。当前阶段:**只读数据层**(计划一)。
+Temu 全托管 POD 自动上架系统的本地工具层。当前阶段:**命令行全链路**(计划一、二已完成),
+本地网页、配置中心与模板生产管线尚未开始。
+
+一次真实跑通的流程:
+
+```
+上传图案 → 图库取 pictureNo → AI 生成标题 → 组装提交载荷 → 提交上架任务(REVIEW_FIRST)
+→ 轮询套图完成 → [人工确认] → 发布 → 轮询上架结果 → 落库报告
+```
 
 ## 环境
 
@@ -34,9 +42,46 @@ token 存在本地 SQLite(`data/temu-pod.db`),不会外传。access token 会在
 
 ```bash
 uv run python -m temu_pod goods 96
+uv run python -m temu_pod goods 96 --preset-id 1208
 ```
 
-输出商品标题、类目、店铺、可用模板(轮播/SKU 预览图数量)、SKU 规格列与取值。
+输出商品标题、类目、店铺、可用模板(轮播/SKU 预览图数量)、SKU 规格列与取值;
+带 `--preset-id` 时再打印预设的保存范围与 SKU 数量。
+
+### 3. 上传图案并提交(写到"待发布"为止)
+
+```bash
+uv run python -m temu_pod run --goods-id 96 --preset-id 1208 \
+  --pattern files/1.png --base-title "化妆包"
+```
+
+`--pattern` 可重复,一次提交多张印花图。命令打印 `job`、`task` 与阶段;
+**不会调用发布**,任务停在"待上架"。
+
+先检查渲染:
+
+```bash
+uv run python -m temu_pod status --job-id 1
+```
+
+### 4. 发布(真实对外动作)
+
+```bash
+uv run python -m temu_pod publish --job-id 1 --confirm-publish
+```
+
+必须显式加 `--confirm-publish`,否则直接拒绝、一个请求都不发。已上架成功的 job
+会被本地拦下(本地记录和平台实时状态各查一次),确需重发才加 `--force`。
+
+## 命令一览
+
+| 命令 | 说明 |
+|---|---|
+| `login --token-json <文件>` | 导入浏览器导出的 token |
+| `goods <goodsId> [--preset-id]` | 只读:商品/预设/模板/SKU 概况 |
+| `run --goods-id --preset-id --pattern --base-title [--store-id]` | 上传、标题、提交,停在待发布 |
+| `publish --job-id [--confirm-publish] [--force]` | 真实发布并轮询到结束 |
+| `status [--job-id]` | 查看本地 job 与事件时间线 |
 
 ## 数据目录
 
@@ -52,11 +97,15 @@ TEMU_POD_DATA_DIR=D:/temu-pod-data uv run python -m temu_pod goods 96
 uv run pytest -v
 ```
 
+测试全部使用 `MockTransport` 与真实抓包夹具,不发任何网络请求。
+
 ## 边界(红线)
 
-- 只访问 `https://taojinchuhai.cn/api`;不访问 Temu 前台/卖家中心。
-- 当前阶段不含任何写操作(上传、提交、发布)。
-- token、抓包内容只存本地。
+- 业务请求只访问 `https://taojinchuhai.cn/api`;不操作 Temu 前台/卖家中心。
+- **唯一例外**:图库上传的 OSS 预签名 PUT 打到 `taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com`,
+  原样使用预签名 URL,**不带 `Authorization` 头或任何 token**。
+- 发布分两步:`run` 永远停在待发布,`publish` 需 `--confirm-publish`。首次实测中每次发布都要人工确认。
+- token、抓包内容只存本地,不入库、不外发(`auth.json` / `*.har` 已在 `.gitignore`)。
 
 ## 目录结构
 
@@ -65,8 +114,17 @@ src/temu_pod/
   config.py      # 数据目录、平台地址、发布模式常量
   models.py      # 数据类与响应解析
   store.py       # SQLite(token 持久化)
-  cn_client.py   # HTTP 客户端、错误信封、token 续期
+  cn_client.py   # HTTP 客户端、错误信封、token 续期、各业务端点
+  gallery.py     # 图案上传三段式(create → OSS PUT → confirm)
+  titles.py      # 标题规范化与提交前校验
+  payload.py     # 提交载荷组装(纯函数)与校验
+  tasks.py       # 任务阶段判定与轮询
+  pipeline.py    # 单件编排:run_one / publish_and_wait
+  reports.py     # job 与事件落库
   cli.py         # 命令行入口
 tests/
   fixtures/      # 来自真实抓包的响应样本
+docs/superpowers/
+  specs/         # 设计文档
+  plans/         # 分阶段实施计划与实测记录
 ```
