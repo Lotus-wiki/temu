@@ -72,7 +72,8 @@ from temu_pod.models import Tokens
 
 
 def _ok(data=None):
-    return httpx.Response(200, json={"code": 0, "message": "success", "data": data or {}})
+    # 不能写 data or {}:那会把 0 / [] / False 这些合法载荷悄悄换成 {}
+    return httpx.Response(200, json={"code": 0, "message": "success", "data": {} if data is None else data})
 
 
 def test_401_triggers_refresh_and_retry():

@@ -31,7 +31,12 @@ def parse_expiry(value: object) -> datetime | None:
         try:
             parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            # 平台偶尔把 epoch 当字符串给。必须放在 ISO 之后试:"20261023" 这种
+            # 基本格式日期 fromisoformat 认得,先转 int 会把它当成 1970 年的 epoch。
+            try:
+                return parse_expiry(int(text))
+            except ValueError:
+                return None
         if parsed.tzinfo is None:
             return parsed.replace(tzinfo=timezone.utc)
         return parsed.astimezone(timezone.utc)
@@ -40,8 +45,9 @@ def parse_expiry(value: object) -> datetime | None:
 
 @dataclass(frozen=True)
 class Tokens:
-    access_token: str
-    refresh_token: str
+    # 字段带 repr=False:回溯与日志里的 repr 不能把凭据原文带出去
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
     access_expires_at: datetime | None = None
     refresh_expires_at: datetime | None = None
 

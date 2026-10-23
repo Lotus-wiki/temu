@@ -22,6 +22,27 @@ def test_parse_expiry_bad_values_return_none(value):
     assert parse_expiry(value) is None
 
 
+# ---- 计划一延后 minors #11 #12 ----
+
+
+def test_tokens_repr_hides_secrets():
+    """异常回溯和日志里会打 repr,凭据不能跟着出去。"""
+    text = repr(Tokens("access-secret-abc", "refresh-secret-xyz"))
+    assert "access-secret-abc" not in text
+    assert "refresh-secret-xyz" not in text
+
+
+@pytest.mark.parametrize("value", ["1792754583", "1792754583000"])
+def test_parse_expiry_accepts_numeric_strings(value):
+    """平台偶尔把 epoch 当字符串回,解析失败会让提前续期整个失效。"""
+    assert parse_expiry(value) == datetime(2026, 10, 23, 11, 23, 3, tzinfo=timezone.utc)
+
+
+def test_parse_expiry_prefers_iso_over_epoch_for_digit_strings():
+    """"20261023" 是合法 ISO 基本格式;不能因为全是数字就先当 epoch。"""
+    assert parse_expiry("20261023") == datetime(2026, 10, 23, tzinfo=timezone.utc)
+
+
 def test_tokens_from_browser_json_camel_case():
     tokens = tokens_from_browser_json(
         {

@@ -25,7 +25,7 @@ def _make_client() -> CnClient:
         raise SystemExit("未找到 token,请先运行:python -m temu_pod login --token-json <文件>")
 
     def save(new_tokens: Tokens) -> None:
-        Store(db_path()).save_tokens(_DEFAULT_ACCOUNT, new_tokens)
+        store.save_tokens(_DEFAULT_ACCOUNT, new_tokens)
 
     return CnClient(tokens=tokens, on_tokens=save)
 

@@ -6,6 +6,12 @@ data/
 _scratch/
 .superpowers/
 
+# 本地资料与工具目录,暂不入库
+files/
+openspec/
+research/
+.claude/
+
 # token / 抓包内容只存本地,绝不入库
 auth.json
 tok.json
