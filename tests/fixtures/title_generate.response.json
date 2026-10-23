@@ -1,0 +1,28 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "rows": [
+      {
+        "pictureNo": "TJ261023G222TX158AGY",
+        "titleCn": "【JIT】罗尼尔化妆包-可爱猫咪跳跃栅栏印花设计，搭配小花与爪印元素，柔和米色背景，清新田园风格，适合日常通勤、闺蜜出游、春日野餐及宠物爱好者使用",
+        "titleEn": null,
+        "success": true,
+        "errorMessage": null,
+        "removedBlockedWords": null
+      },
+      {
+        "pictureNo": "TJ261023G222TX12QE4H",
+        "titleCn": "【JIT】罗尼尔化妆包-柔美复古花卉印花设计，粉白蓝三色交织，优雅浪漫风格，适用于日常通勤、约会、春夏季出行及花园派对场景",
+        "titleEn": null,
+        "success": true,
+        "errorMessage": null,
+        "removedBlockedWords": null
+      }
+    ]
+  },
+  "timestamp": "2026-10-23 11:23:03",
+  "traceId": "b39c60c42a354417bfe3662b2a3972e8",
+  "failed": false,
+  "success": true
+}

@@ -166,3 +166,84 @@ def test_parse_shelf_init_rejects_envelope_shaped_input():
     envelope = {"code": 0, "data": {"goods": {"goodsId": 99, "goodsTitle": "t"}}}
     parsed = parse_shelf_init(envelope)
     assert parsed.goods.goods_id == 0  # 信封不是数据;调用方必须传内层 data
+
+
+# ---- 计划二 Task 1:图库 / 标题 / 任务 / 商品详情解析 ----
+
+from helpers import _fixture
+from temu_pod.models import (
+    parse_confirm_result,
+    parse_goods_detail,
+    parse_publish_items,
+    parse_submit_result,
+    parse_task_page,
+    parse_title_rows,
+    parse_upload_tokens,
+)
+
+
+def test_parse_upload_tokens_reads_url_and_headers():
+    tokens = parse_upload_tokens({"items": [{
+        "galleryImageId": 2406805, "clientItemNo": "1-abcd",
+        "objectKey": "v2/gallery/x.png",
+        "uploadUrl": "https://oss.example/x.png?sig=1",
+        "headers": {"Content-Type": "image/png"},
+    }]})
+    assert tokens[0].gallery_image_id == 2406805
+    assert tokens[0].client_item_no == "1-abcd"
+    assert tokens[0].upload_url.endswith("sig=1")
+    assert tokens[0].headers == {"Content-Type": "image/png"}
+
+
+def test_parse_confirm_result_splits_success_and_failure():
+    images, failed = parse_confirm_result({"items": [
+        {"galleryImageId": 1, "success": True, "pictureNo": "TJ26AAA",
+         "originalFileName": "a.png"},
+        {"galleryImageId": 2, "success": False, "errorMessage": "校验失败"},
+    ]})
+    assert [i.picture_no for i in images] == ["TJ26AAA"]
+    assert images[0].file_name == "a.png"
+    assert failed == 1
+
+
+def test_parse_title_rows_keeps_failure_flag():
+    rows = parse_title_rows(_fixture("title_generate.response.json")["data"])
+    assert len(rows) == 2
+    assert all(r.success and r.title_cn for r in rows)
+
+
+def test_parse_task_page_reads_counts():
+    tasks = parse_task_page(_fixture("task_page.response.json")["data"])
+    first = tasks[0]
+    assert first.task_id == 20562
+    assert (first.total_count, first.mockup_success_count,
+            first.publish_success_count, first.failed_count) == (2, 2, 2, 0)
+    assert first.listing_status == "SUCCESS"
+
+
+def test_parse_publish_items_reads_spu():
+    items = parse_publish_items(_fixture("publish_items.response.json")["data"])
+    assert len(items) == 2
+    assert all(i.status == 4 and i.spu.isdigit() for i in items)
+
+
+def test_parse_goods_detail_reads_shipment_and_materials():
+    goods = parse_goods_detail(_fixture("goods_detail.response.json")["data"])
+    assert goods.goods_id == 96
+    assert goods.delivery_time == 0
+    assert goods.delivery_time_text == "24小时发货"
+    assert goods.upload_materials and goods.upload_materials[0]["objectKey"]
+
+
+def test_parse_submit_result_returns_batch_and_ids():
+    batch_no, task_ids = parse_submit_result(_fixture("submit.response.json")["data"])
+    assert batch_no.startswith("SSB")
+    assert task_ids == [20562]
+
+
+def test_parsers_tolerate_missing_keys():
+    assert parse_task_page({}) == []
+    assert parse_publish_items({}) == []
+    assert parse_title_rows({}) == []
+    assert parse_upload_tokens({}) == []
+    assert parse_submit_result({}) == ("", [])

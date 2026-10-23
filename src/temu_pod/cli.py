@@ -10,7 +10,10 @@ from pathlib import Path
 from temu_pod.cn_client import CnClient, CnError
 from temu_pod.config import db_path
 from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
+from temu_pod.pipeline import publish_and_wait, run_one
+from temu_pod.reports import ReportStore
 from temu_pod.store import Store
+from temu_pod.tasks import derive_phase
 
 _DEFAULT_ACCOUNT = "default"
 
@@ -104,6 +107,98 @@ def _cmd_goods(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_run(args: argparse.Namespace) -> int:
+    patterns = [Path(p) for p in args.pattern]
+    reports = ReportStore(db_path())
+    client = _make_client()
+    try:
+        result = run_one(
+            client,
+            reports,
+            goods_id=args.goods_id,
+            preset_id=args.preset_id,
+            pattern_paths=patterns,
+            base_title=args.base_title,
+            store_ids=args.store_id or None,
+        )
+    except CnError as exc:
+        print(f"上架流程中断: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    print(f"job={result.job_id} task={result.task_id} 阶段={result.phase}")
+    if result.publish_ready:
+        print("套图完成,等待发布。确认无误后执行:")
+        print(f"  python -m temu_pod publish --job-id {result.job_id} --confirm-publish")
+    else:
+        print("任务未到待发布状态,请运行 status 查看详情。")
+    return 0
+
+
+def _cmd_publish(args: argparse.Namespace) -> int:
+    if not args.confirm_publish:
+        print(
+            "发布是真实对外动作,必须显式加 --confirm-publish 才会执行。",
+            file=sys.stderr,
+        )
+        return 2
+
+    reports = ReportStore(db_path())
+    job = reports.get_job(args.job_id)
+    if job is None:
+        print(f"找不到 job {args.job_id}", file=sys.stderr)
+        return 1
+    if not job.get("task_id"):
+        print(f"job {args.job_id} 还没有 taskId,不能发布", file=sys.stderr)
+        return 1
+
+    client = _make_client()
+    try:
+        task, items = publish_and_wait(client, reports, job_id=args.job_id, task_id=job["task_id"])
+    except CnError as exc:
+        print(f"发布失败: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    print(f"阶段={derive_phase(task)},子任务 {len(items)} 个")
+    for item in items:
+        detail = item.error_message or item.status_text
+        print(f"  - {item.spu or '(无 SPU)'} {detail}")
+    return 0
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    reports = ReportStore(db_path())
+    if args.job_id is not None:
+        jobs = [reports.get_job(args.job_id)]
+        if jobs[0] is None:
+            print(f"找不到 job {args.job_id}", file=sys.stderr)
+            return 1
+    else:
+        jobs = reports.list_jobs()
+
+    if not jobs:
+        print("还没有任何记录。")
+        return 0
+
+    for job in jobs:
+        print(
+            f"job={job['id']} goods={job['goods_id']} preset={job['preset_id']} "
+            f"task={job['task_id'] or '-'} 阶段={job['phase'] or '-'}"
+        )
+        print(f"  印花图: {job['picture_no'] or '-'}")
+        print(f"  提交批次: {job['submit_batch_no'] or '-'}")
+        if job["spu_list"]:
+            print(f"  SPU: {job['spu_list']}")
+        if job["error"]:
+            print(f"  错误: {job['error']}")
+        for event in reports.list_events(job["id"]):
+            print(f"    {event['created_at']} {event['step']} {event['detail'] or ''}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="temu-pod", description="temu-pod 本地工具")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -116,6 +211,23 @@ def main(argv: list[str] | None = None) -> int:
     goods.add_argument("goods_id", type=int)
     goods.add_argument("--preset-id", type=int, default=None)
     goods.set_defaults(func=_cmd_goods)
+
+    run = sub.add_parser("run", help="上传图案、生成标题并提交(停在待发布)")
+    run.add_argument("--goods-id", type=int, required=True)
+    run.add_argument("--preset-id", type=int, required=True)
+    run.add_argument("--pattern", action="append", required=True, help="印花图路径,可重复")
+    run.add_argument("--base-title", required=True, help="AI 标题的基础词")
+    run.add_argument("--store-id", type=int, action="append", default=None)
+    run.set_defaults(func=_cmd_run)
+
+    publish = sub.add_parser("publish", help="对已有任务执行真实发布(需 --confirm-publish)")
+    publish.add_argument("--job-id", type=int, required=True)
+    publish.add_argument("--confirm-publish", action="store_true")
+    publish.set_defaults(func=_cmd_publish)
+
+    status = sub.add_parser("status", help="查看任务记录")
+    status.add_argument("--job-id", type=int, default=None)
+    status.set_defaults(func=_cmd_status)
 
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     return args.func(args)

@@ -131,6 +131,14 @@ class TemplateImageRef:
     sku_key: str | None = None
     spec_name: str | None = None
     spec_value: str | None = None
+    # 提交载荷要原样回传的字段,解析时一并留住
+    psd_file_id: int | None = None
+    source_object_key: str = ""
+    preview_url: str | None = None
+    sort_no: int = 0
+    goods_sku_id: int | None = None
+    goods_sku_spec_id: int | None = None
+    goods_sku_spec_value_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +147,9 @@ class MockupTemplateRef:
     template_name: str
     owner_type: str
     images: list[TemplateImageRef] = field(default_factory=list)
+    source_template_id: int | None = None
+    preview_object_key: str = ""
+    sort_no: int = 0
 
 
 @dataclass(frozen=True)
@@ -179,6 +190,8 @@ class ShelfInit:
     category: CategoryRef | None = None
     mockup_templates: list[MockupTemplateRef] = field(default_factory=list)
     sku: SkuConfig = field(default_factory=SkuConfig)
+    # 提交时给 packageImages 补 previewUrl 用的公共资源前缀
+    pattern_image_public_base_url: str = ""
 
 
 def _parse_category(data: dict | None) -> CategoryRef | None:
@@ -204,6 +217,13 @@ def _parse_template_image(data: dict) -> TemplateImageRef:
         sku_key=data.get("skuKey"),
         spec_name=data.get("specName"),
         spec_value=data.get("specValue"),
+        psd_file_id=_to_int(data.get("psdFileId")),
+        source_object_key=str(data.get("sourceObjectKey") or ""),
+        preview_url=data.get("previewUrl"),
+        sort_no=_to_int(data.get("sortNo")) or 0,
+        goods_sku_id=_to_int(data.get("goodsSkuId")),
+        goods_sku_spec_id=_to_int(data.get("goodsSkuSpecId")),
+        goods_sku_spec_value_id=_to_int(data.get("goodsSkuSpecValueId")),
     )
 
 
@@ -213,6 +233,9 @@ def _parse_template(data: dict) -> MockupTemplateRef:
         template_name=str(data.get("templateName") or ""),
         owner_type=str(data.get("ownerType") or ""),
         images=[_parse_template_image(i) for i in (data.get("images") or []) if isinstance(i, dict)],
+        source_template_id=_to_int(data.get("sourceTemplateId")),
+        preview_object_key=str(data.get("previewObjectKey") or ""),
+        sort_no=_to_int(data.get("sortNo")) or 0,
     )
 
 
@@ -278,6 +301,7 @@ def parse_shelf_init(data: dict) -> ShelfInit:
             _parse_template(t) for t in (data.get("mockupTemplates") or []) if isinstance(t, dict)
         ],
         sku=_parse_sku_config(data.get("skuSpecs")),
+        pattern_image_public_base_url=str(data.get("patternImagePublicBaseUrl") or ""),
     )
 
 
@@ -296,6 +320,11 @@ class PresetDetail:
     store_ids: list[int] = field(default_factory=list)
     category: CategoryRef | None = None
     sku_count: int = 0
+    # 原始快照:提交载荷要原样(或轻量规范化后)回传,不能只留摘要字段
+    store_snapshot: dict = field(default_factory=dict)
+    attribute_snapshot: dict = field(default_factory=dict)
+    category_snapshot: dict = field(default_factory=dict)
+    sku_snapshot: dict = field(default_factory=dict)
 
 
 def parse_preset_page(data: dict) -> list[PresetSummary]:
@@ -328,4 +357,193 @@ def parse_preset_detail(data: dict) -> PresetDetail:
         ],
         category=_parse_category(data.get("categorySnapshot")),
         sku_count=len(skus) if isinstance(skus, list) else 0,
+        store_snapshot=store_snapshot if isinstance(store_snapshot, dict) else {},
+        attribute_snapshot=(
+            data.get("attributeSnapshot") if isinstance(data.get("attributeSnapshot"), dict) else {}
+        ),
+        category_snapshot=(
+            data.get("categorySnapshot") if isinstance(data.get("categorySnapshot"), dict) else {}
+        ),
+        sku_snapshot=sku_snapshot if isinstance(sku_snapshot, dict) else {},
     )
+
+
+# ---------------- 计划二:图库 / 标题 / 任务 / 商品详情 ----------------
+
+
+@dataclass(frozen=True)
+class UploadToken:
+    gallery_image_id: int
+    client_item_no: str
+    object_key: str
+    upload_url: str
+    headers: dict
+
+
+@dataclass(frozen=True)
+class GalleryImage:
+    gallery_image_id: int
+    picture_no: str
+    object_key: str
+    file_name: str
+
+
+@dataclass(frozen=True)
+class TitleRow:
+    picture_no: str
+    title_cn: str
+    title_en: str
+    success: bool
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
+class TaskRecord:
+    task_id: int
+    goods_id: int
+    store_id: int
+    total_count: int
+    mockup_success_count: int
+    publish_success_count: int
+    success_count: int
+    failed_count: int
+    listing_status: str
+    tab_code: str
+    content: str = ""
+
+
+@dataclass(frozen=True)
+class PublishItem:
+    sub_task_id: int
+    task_id: int
+    spu: str | None
+    status: int
+    status_text: str
+    error_message: str | None = None
+    preview_image_object_key: str | None = None
+
+
+@dataclass(frozen=True)
+class GoodsDetail:
+    goods_id: int
+    title: str
+    delivery_time: int | None = None
+    delivery_time_text: str | None = None
+    freight_notes: list = field(default_factory=list)
+    upload_materials: list = field(default_factory=list)
+    size_charts: list = field(default_factory=list)
+    size_chart_groups: list = field(default_factory=list)
+
+
+def _as_list(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def parse_upload_tokens(data: dict) -> list[UploadToken]:
+    return [
+        UploadToken(
+            gallery_image_id=_to_int(item.get("galleryImageId")) or 0,
+            client_item_no=str(item.get("clientItemNo") or ""),
+            object_key=str(item.get("objectKey") or ""),
+            upload_url=str(item.get("uploadUrl") or ""),
+            headers=item.get("headers") if isinstance(item.get("headers"), dict) else {},
+        )
+        for item in _as_list(data.get("items"))
+        if isinstance(item, dict)
+    ]
+
+
+def parse_confirm_result(data: dict) -> tuple[list[GalleryImage], int]:
+    """confirm 响应同时给 items[] 和 successCount/failedCount,优先用 items 判断成败。"""
+    images: list[GalleryImage] = []
+    failures = 0
+    for item in _as_list(data.get("items")):
+        if not isinstance(item, dict):
+            continue
+        if not bool(item.get("success")):
+            failures += 1
+            continue
+        images.append(
+            GalleryImage(
+                gallery_image_id=_to_int(item.get("galleryImageId")) or 0,
+                picture_no=str(item.get("pictureNo") or ""),
+                object_key=str(item.get("objectKey") or ""),
+                file_name=str(item.get("originalFileName") or ""),
+            )
+        )
+    counted = _to_int(data.get("failedCount"))
+    if counted is not None and counted > failures:
+        failures = counted
+    return images, failures
+
+
+def parse_title_rows(data: dict) -> list[TitleRow]:
+    return [
+        TitleRow(
+            picture_no=str(row.get("pictureNo") or ""),
+            title_cn=str(row.get("titleCn") or ""),
+            title_en=str(row.get("titleEn") or ""),
+            success=bool(row.get("success")),
+            error_message=row.get("errorMessage"),
+        )
+        for row in _as_list(data.get("rows"))
+        if isinstance(row, dict)
+    ]
+
+
+def parse_task_page(data: dict) -> list[TaskRecord]:
+    page = data.get("page")
+    records = page.get("records") if isinstance(page, dict) else None
+    return [
+        TaskRecord(
+            task_id=_to_int(r.get("taskId")) or 0,
+            goods_id=_to_int(r.get("goodsId")) or 0,
+            store_id=_to_int(r.get("storeId")) or 0,
+            total_count=_to_int(r.get("totalCount")) or 0,
+            mockup_success_count=_to_int(r.get("mockupSuccessCount")) or 0,
+            publish_success_count=_to_int(r.get("publishSuccessCount")) or 0,
+            success_count=_to_int(r.get("successCount")) or 0,
+            failed_count=_to_int(r.get("failedCount")) or 0,
+            listing_status=str(r.get("listingStatus") or ""),
+            tab_code=str(r.get("tabCode") or ""),
+            content=str(r.get("content") or ""),
+        )
+        for r in _as_list(records)
+        if isinstance(r, dict)
+    ]
+
+
+def parse_publish_items(data: dict) -> list[PublishItem]:
+    return [
+        PublishItem(
+            sub_task_id=_to_int(r.get("subTaskId")) or 0,
+            task_id=_to_int(r.get("taskId")) or 0,
+            spu=(str(r["spu"]) if r.get("spu") else None),
+            status=_to_int(r.get("status")) or 0,
+            status_text=str(r.get("statusText") or ""),
+            error_message=r.get("errorMessage"),
+            preview_image_object_key=r.get("previewImageObjectKey"),
+        )
+        for r in _as_list(data.get("records"))
+        if isinstance(r, dict)
+    ]
+
+
+def parse_goods_detail(data: dict) -> GoodsDetail:
+    return GoodsDetail(
+        goods_id=_to_int(data.get("goodsId")) or 0,
+        title=str(data.get("goodsTitle") or ""),
+        delivery_time=_to_int(data.get("deliveryTime")),
+        delivery_time_text=data.get("deliveryTimeText"),
+        freight_notes=_as_list(data.get("freightNotes")),
+        upload_materials=_as_list(data.get("uploadMaterials")),
+        size_charts=_as_list(data.get("sizeCharts")),
+        size_chart_groups=_as_list(data.get("sizeChartGroups")),
+    )
+
+
+def parse_submit_result(data: dict) -> tuple[str, list[int]]:
+    task_ids = [
+        tid for tid in (_to_int(x) for x in _as_list(data.get("taskIds"))) if tid is not None
+    ]
+    return str(data.get("submitBatchNo") or ""), task_ids

@@ -9,17 +9,32 @@ import httpx
 
 from temu_pod.config import API_BASE_URL
 from temu_pod.models import (
+    GalleryImage,
+    GoodsDetail,
     PresetDetail,
     PresetSummary,
+    PublishItem,
     ShelfInit,
+    TaskRecord,
+    TitleRow,
     Tokens,
+    UploadToken,
+    parse_confirm_result,
     parse_expiry,
+    parse_goods_detail,
     parse_preset_detail,
     parse_preset_page,
+    parse_publish_items,
     parse_shelf_init,
+    parse_submit_result,
+    parse_task_page,
+    parse_title_rows,
+    parse_upload_tokens,
 )
 
 _TIMEOUT = httpx.Timeout(60.0)
+# 标题生成与提交在前端都是 180s,AI 生成慢,不能套用默认 60s
+_LONG_TIMEOUT = httpx.Timeout(180.0)
 
 # 到期前多久主动刷新
 _REFRESH_MARGIN = timedelta(seconds=60)
@@ -100,6 +115,7 @@ class CnClient:
         *,
         params: dict | None = None,
         json: dict | None = None,
+        timeout: httpx.Timeout | None = None,
     ) -> Any:
         is_read = method.lower() in ("get", "head")
         if self._tokens is None and not is_read:
@@ -109,13 +125,13 @@ class CnClient:
             self.refresh()
 
         try:
-            return self._send(method, path, params=params, json=json)
+            return self._send(method, path, params=params, json=json, timeout=timeout)
         except CnError as exc:
             if exc.code != 401 or self._tokens is None:
                 raise
         # 401: 刷新一次后重试一次,刷新失败抛 AuthRequired
         self.refresh()
-        return self._send(method, path, params=params, json=json)
+        return self._send(method, path, params=params, json=json, timeout=timeout)
 
     def _needs_refresh(self) -> bool:
         if self._tokens is None or self._tokens.access_expires_at is None:
@@ -129,6 +145,7 @@ class CnClient:
         *,
         params: dict | None,
         json: dict | None,
+        timeout: httpx.Timeout | None = None,
     ) -> Any:
         headers: dict[str, str] = {}
         if self._tokens is not None:
@@ -140,7 +157,7 @@ class CnClient:
             params=params,
             json=json,
             headers=headers,
-            timeout=_TIMEOUT,
+            timeout=timeout or _TIMEOUT,
         )
 
         if response.status_code >= 400:
@@ -214,3 +231,153 @@ class CnClient:
             params={"presetId": preset_id, "goodsId": goods_id},
         )
         return parse_preset_detail(data or {})
+
+    def get_goods_detail(self, goods_id: int) -> GoodsDetail:
+        data = self.request("GET", f"/goods/{goods_id}/detail")
+        return parse_goods_detail(data or {})
+
+    # ---- 图库上传(三段式) ----
+
+    def get_gallery_storage(self) -> dict:
+        data = self.request("GET", "/merchant/gallery/storage")
+        return data if isinstance(data, dict) else {}
+
+    def create_gallery_uploads(
+        self,
+        files: list[dict],
+        request_no: str,
+        folder_id: int = 0,
+        usage: str = "SELECTION_PATTERN",
+    ) -> tuple[bool, int, list[UploadToken]]:
+        data = self.request(
+            "POST",
+            "/merchant/gallery/uploads",
+            json={
+                "requestNo": request_no,
+                "targetFolderId": folder_id,
+                "usage": usage,
+                "items": files,
+            },
+        )
+        data = data if isinstance(data, dict) else {}
+        available = data.get("availableBytes")
+        return (
+            bool(data.get("allowed")),
+            available if isinstance(available, int) else 0,
+            parse_upload_tokens(data),
+        )
+
+    def put_to_oss(self, upload_url: str, content: bytes, headers: dict) -> None:
+        """预签名 PUT。绝不能带 Authorization —— 那是我们平台的 token。"""
+        response = self._http.put(upload_url, content=content, headers=headers or {})
+        if response.status_code >= 400:
+            raise CnError(response.status_code, f"OSS 上传失败: HTTP {response.status_code}")
+
+    def confirm_gallery_uploads(
+        self, gallery_image_ids: list[int]
+    ) -> tuple[list[GalleryImage], int]:
+        data = self.request(
+            "POST",
+            "/merchant/gallery/uploads/confirm",
+            json={"galleryImageIds": gallery_image_ids},
+        )
+        return parse_confirm_result(data if isinstance(data, dict) else {})
+
+    # ---- 标题 ----
+
+    def generate_titles(
+        self,
+        goods_id: int,
+        pattern_images: list[GalleryImage],
+        base_title: str,
+        prefix: str = "",
+        suffix: str = "",
+        blocked_words: list[str] | None = None,
+        language: str = "ZH",
+    ) -> list[TitleRow]:
+        data = self.request(
+            "POST",
+            "/merchant/selection/shelf/title/generate",
+            json={
+                "goodsId": goods_id,
+                "titleLanguage": language,
+                "patternImages": [
+                    {
+                        "galleryImageId": image.gallery_image_id,
+                        "storeId": None,
+                        "pictureNo": image.picture_no,
+                    }
+                    for image in pattern_images
+                ],
+                "baseTitle": base_title,
+                "titlePrefix": prefix,
+                "titleSuffix": suffix,
+                "blockedWords": blocked_words or [],
+            },
+            timeout=_LONG_TIMEOUT,
+        )
+        return parse_title_rows(data if isinstance(data, dict) else {})
+
+    # ---- 任务 ----
+
+    def submit_task(self, payload: dict) -> tuple[str, list[int]]:
+        data = self.request(
+            "POST",
+            "/merchant/selection/shelf/task/submit",
+            json=payload,
+            timeout=_LONG_TIMEOUT,
+        )
+        return parse_submit_result(data if isinstance(data, dict) else {})
+
+    def get_task_page(
+        self,
+        tab: str = "ALL",
+        page_no: int = 1,
+        page_size: int = 20,
+        task_id: int | None = None,
+    ) -> list[TaskRecord]:
+        params: dict = {
+            "pageNo": page_no,
+            "pageSize": page_size,
+            "tab": tab,
+            "platformCodes": "TEMU",
+        }
+        if task_id is not None:
+            params["taskId"] = task_id
+        data = self.request("GET", "/merchant/task/page", params=params)
+        return parse_task_page(data if isinstance(data, dict) else {})
+
+    def get_publish_items(
+        self, task_id: int, page_no: int = 1, page_size: int = 50
+    ) -> list[PublishItem]:
+        data = self.request(
+            "GET",
+            "/merchant/task/publish-items",
+            params={"taskId": task_id, "pageNo": page_no, "pageSize": page_size},
+        )
+        return parse_publish_items(data if isinstance(data, dict) else {})
+
+    def publish_start(
+        self,
+        *,
+        task_id: int | None = None,
+        sub_task_ids: list[int] | None = None,
+        confirm_publish: bool = False,
+    ) -> None:
+        """真实对外动作。未显式确认时先抛错,连请求都不构造。"""
+        if not confirm_publish:
+            raise CnError(0, "发布需要显式确认(confirm_publish=True / --confirm-publish)")
+        if task_id is None and not sub_task_ids:
+            raise CnError(0, "publish_start 需要 task_id 或 sub_task_ids")
+        payload: dict = {}
+        if task_id is not None:
+            payload["taskId"] = task_id
+        if sub_task_ids:
+            payload["subTaskIds"] = sub_task_ids
+        self.request("POST", "/merchant/task/publish-start", json=payload)
+
+    def retry_failed(self, task_id: int) -> None:
+        self.request("POST", "/merchant/task/retry-failed", json={"taskId": task_id})
+
+    def delete_task(self, task_id: int) -> None:
+        self.request("POST", "/merchant/task/delete", json={"taskId": task_id})

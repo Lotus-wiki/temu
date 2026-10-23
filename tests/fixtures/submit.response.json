@@ -1,0 +1,25 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "submitBatchNo": "SSB202610231123183996203",
+    "taskIds": [
+      20562
+    ],
+    "tasks": [
+      {
+        "taskId": 20562,
+        "taskNo": "SST202610231123184006978",
+        "submitBatchNo": "SSB202610231123183996203",
+        "storeId": 1216,
+        "storeName": "SolarTerms",
+        "totalCount": 2
+      }
+    ],
+    "totalCount": 2
+  },
+  "timestamp": "2026-10-23 11:23:18",
+  "traceId": "6ea289555163465cb773b3de819d1de4",
+  "failed": false,
+  "success": true
+}
