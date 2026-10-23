@@ -5,6 +5,10 @@ API_BASE_URL = "https://taojinchuhai.cn/api"
 
 PUBLISH_MODE_REVIEW_FIRST = "REVIEW_FIRST"
 
+# 所有品类的标题前缀默认值。注意:这是作为 titlePrefix 参数交给平台拼接的,
+# 本地绝不往标题字符串里塞前缀(平台会自己加,重复会变成【JIT】【JIT】…)。
+DEFAULT_TITLE_PREFIX = "【JIT】"
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

@@ -1,0 +1,219 @@
+"""本地配置:标题规则、品类映射、SKU 子集。
+
+配置整体存成一行 JSON,读不出来就用默认值。**不使用 dataclass 的默认工厂去猜
+平台字段**——这里只有用户自己的选择,平台数据一律实时拉取。
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from temu_pod.config import DEFAULT_TITLE_PREFIX
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS app_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+_CONFIG_KEY = "app"
+
+
+@dataclass(frozen=True)
+class TitleRules:
+    prefix: str = DEFAULT_TITLE_PREFIX
+    suffix: str = ""
+    blocked_words: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class CategoryMap:
+    """一个品类的映射。
+
+    sku_ids 是**从平台已有 SKU 里挑的子集**,不是新建 SKU:空元组表示不筛选、
+    用平台全部 SKU;以后想把挑掉的加回来,只改这一项即可。
+    """
+
+    key: str
+    goods_id: int
+    preset_id: int
+    store_ids: tuple[int, ...] = ()
+    sku_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    title: TitleRules = field(default_factory=TitleRules)
+    categories: tuple[CategoryMap, ...] = ()
+
+    def sku_ids_for(self, goods_id: int) -> tuple[int, ...] | None:
+        """None 表示不筛选(用平台全部 SKU)。"""
+        for category in self.categories:
+            if category.goods_id == goods_id:
+                return category.sku_ids or None
+        return None
+
+    def category_for(self, goods_id: int) -> CategoryMap | None:
+        for category in self.categories:
+            if category.goods_id == goods_id:
+                return category
+        return None
+
+    def to_dict(self) -> dict:
+        return {
+            "title": {
+                "prefix": self.title.prefix,
+                "suffix": self.title.suffix,
+                "blockedWords": list(self.title.blocked_words),
+            },
+            "categories": [
+                {
+                    "key": category.key,
+                    "goodsId": category.goods_id,
+                    "presetId": category.preset_id,
+                    "storeIds": list(category.store_ids),
+                    "skuIds": list(category.sku_ids),
+                }
+                for category in self.categories
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, data: object) -> AppConfig:
+        """容错:未知键忽略,类型不对的整段降级为默认,不抛异常。"""
+        if not isinstance(data, dict):
+            return cls()
+
+        title_data = data.get("title")
+        title = TitleRules()
+        if isinstance(title_data, dict):
+            prefix = title_data.get("prefix")
+            suffix = title_data.get("suffix")
+            words = title_data.get("blockedWords")
+            title = TitleRules(
+                prefix=prefix if isinstance(prefix, str) else DEFAULT_TITLE_PREFIX,
+                suffix=suffix if isinstance(suffix, str) else "",
+                blocked_words=tuple(str(w) for w in words if isinstance(w, (str, int)))
+                if isinstance(words, list)
+                else (),
+            )
+
+        categories: list[CategoryMap] = []
+        raw_categories = data.get("categories")
+        if isinstance(raw_categories, list):
+            for item in raw_categories:
+                if not isinstance(item, dict):
+                    continue
+                goods_id = _as_int(item.get("goodsId"))
+                preset_id = _as_int(item.get("presetId"))
+                if goods_id is None or preset_id is None:
+                    continue
+                categories.append(
+                    CategoryMap(
+                        key=str(item.get("key") or ""),
+                        goods_id=goods_id,
+                        preset_id=preset_id,
+                        store_ids=_as_int_tuple(item.get("storeIds")),
+                        sku_ids=_as_int_tuple(item.get("skuIds")),
+                    )
+                )
+        return cls(title=title, categories=tuple(categories))
+
+
+def _as_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def _as_int_tuple(value: object) -> tuple[int, ...]:
+    if not isinstance(value, list):
+        return ()
+    out = []
+    for item in value:
+        number = _as_int(item)
+        if number is not None:
+            out.append(number)
+    return tuple(out)
+
+
+def validate_config(config: AppConfig) -> list[str]:
+    """返回问题清单,空表示可以保存。"""
+    problems: list[str] = []
+    seen_keys: set[str] = set()
+    seen_goods: set[int] = set()
+
+    for category in config.categories:
+        if not category.key.strip():
+            problems.append(f"品类 goodsId={category.goods_id} 缺少名称")
+        if category.key in seen_keys:
+            problems.append(f"品类名称重复:{category.key}")
+        seen_keys.add(category.key)
+
+        if category.goods_id in seen_goods:
+            problems.append(f"goodsId {category.goods_id} 被多个品类引用")
+        seen_goods.add(category.goods_id)
+
+        if category.goods_id <= 0:
+            problems.append(f"品类 {category.key} 的 goodsId 必须是正整数")
+        if category.preset_id <= 0:
+            problems.append(f"品类 {category.key} 的 presetId 必须是正整数")
+        for store_id in category.store_ids:
+            if store_id <= 0:
+                problems.append(f"品类 {category.key} 的 storeId {store_id} 不合法")
+        for sku_id in category.sku_ids:
+            if sku_id <= 0:
+                problems.append(f"品类 {category.key} 的 SKU {sku_id} 不合法")
+
+    for word in config.title.blocked_words:
+        if not word.strip():
+            problems.append("违禁词里有空字符串")
+
+    return problems
+
+
+class SettingsStore:
+    def __init__(self, path: str | Path) -> None:
+        self._path = str(path)
+        Path(self._path).parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as conn:
+            conn.executescript(_SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def load(self) -> AppConfig:
+        """读不到或内容损坏都返回默认配置,且**不覆盖磁盘**(下次保存才写)。"""
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_config WHERE key=?", (_CONFIG_KEY,)
+                ).fetchone()
+        except sqlite3.Error:
+            return AppConfig()
+        if row is None:
+            return AppConfig()
+        try:
+            return AppConfig.from_dict(json.loads(row["value"]))
+        except (TypeError, ValueError):
+            return AppConfig()
+
+    def save(self, config: AppConfig) -> None:
+        payload = json.dumps(config.to_dict(), ensure_ascii=False)
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO app_config (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (_CONFIG_KEY, payload),
+            )
