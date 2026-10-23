@@ -172,6 +172,14 @@ class SkuSpecRef:
 
 
 @dataclass(frozen=True)
+class SkuSpecValueRef:
+    """SKU 上带着的规格值,只用于展示(配置页勾选时给用户看)。"""
+
+    spec_name: str
+    spec_value: str
+
+
+@dataclass(frozen=True)
 class SkuRef:
     id: int
     sku_name: str
@@ -180,6 +188,7 @@ class SkuRef:
     width: float | None = None
     height: float | None = None
     weight: float | None = None
+    spec_values: list[SkuSpecValueRef] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -272,6 +281,14 @@ def _parse_sku_config(data: dict | None) -> SkuConfig:
             width=_to_float(s.get("width")),
             height=_to_float(s.get("height")),
             weight=_to_float(s.get("weight")),
+            spec_values=[
+                SkuSpecValueRef(
+                    spec_name=str(v.get("specName") or ""),
+                    spec_value=str(v.get("specValue") or ""),
+                )
+                for v in (s.get("specValues") or [])
+                if isinstance(v, dict)
+            ],
         )
         for s in (data.get("skus") or [])
         if isinstance(s, dict)

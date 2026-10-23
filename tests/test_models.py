@@ -107,6 +107,9 @@ def test_parse_shelf_init_skus():
     assert parsed.sku.skus[0].id == 330
     assert parsed.sku.skus[0].supply_price == 3.0
     assert parsed.sku.skus[0].weight == 28.0
+    # 配置页勾选 SKU 时要显示规格文字
+    assert parsed.sku.skus[0].spec_values[0].spec_name == "尺码"
+    assert parsed.sku.skus[0].spec_values[0].spec_value == "22cmX15cm"
 
 
 def test_parse_shelf_init_tolerates_missing_sections():
