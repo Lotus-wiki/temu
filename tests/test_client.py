@@ -151,3 +151,52 @@ def test_write_request_without_tokens_raises_auth_required():
     client = CnClient(http=httpx.Client(transport=httpx.MockTransport(handler)))
     with pytest.raises(AuthRequired):
         client.request("POST", "/x", json={})
+
+
+# ---- Task 8: 只读业务方法 ----
+
+import json
+from pathlib import Path
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def _fixture(name):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def test_get_shelf_init_hits_expected_url():
+    requested = {}
+
+    def handler(request):
+        requested["url"] = str(request.url)
+        return httpx.Response(200, json=_fixture("shelf_init.response.json"))
+
+    parsed = CnClient(http=httpx.Client(transport=httpx.MockTransport(handler))).get_shelf_init(96)
+    assert parsed.goods.goods_id == 96
+    assert requested["url"] == "https://taojinchuhai.cn/api/merchant/selection/shelf/init?goodsId=96"
+
+
+def test_list_presets_passes_paging():
+    requested = {}
+
+    def handler(request):
+        requested["url"] = str(request.url)
+        return httpx.Response(200, json=_fixture("preset_page.response.json"))
+
+    CnClient(http=httpx.Client(transport=httpx.MockTransport(handler))).list_presets(96, page_no=2, page_size=5)
+    assert "pageNo=2" in requested["url"]
+    assert "pageSize=5" in requested["url"]
+
+
+def test_get_preset_detail_passes_both_ids():
+    requested = {}
+
+    def handler(request):
+        requested["url"] = str(request.url)
+        return httpx.Response(200, json=_fixture("preset_detail.response.json"))
+
+    detail = CnClient(http=httpx.Client(transport=httpx.MockTransport(handler))).get_preset_detail(1208, 96)
+    assert detail.preset_id == 1208
+    assert "presetId=1208" in requested["url"]
+    assert "goodsId=96" in requested["url"]

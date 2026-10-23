@@ -8,7 +8,16 @@ from typing import Any, Callable
 import httpx
 
 from temu_pod.config import API_BASE_URL
-from temu_pod.models import Tokens, parse_expiry
+from temu_pod.models import (
+    PresetDetail,
+    PresetSummary,
+    ShelfInit,
+    Tokens,
+    parse_expiry,
+    parse_preset_detail,
+    parse_preset_page,
+    parse_shelf_init,
+)
 
 _TIMEOUT = httpx.Timeout(60.0)
 
@@ -142,3 +151,27 @@ class CnClient:
         if self._on_tokens is not None:
             self._on_tokens(new_tokens)
         return new_tokens
+
+    # ---- 只读业务方法 ----
+
+    def get_shelf_init(self, goods_id: int) -> ShelfInit:
+        data = self.request("GET", "/merchant/selection/shelf/init", params={"goodsId": goods_id})
+        return parse_shelf_init(data or {})
+
+    def list_presets(
+        self, goods_id: int, page_no: int = 1, page_size: int = 20
+    ) -> list[PresetSummary]:
+        data = self.request(
+            "GET",
+            "/merchant/selection/shelf/preset/page",
+            params={"goodsId": goods_id, "pageNo": page_no, "pageSize": page_size},
+        )
+        return parse_preset_page(data or {})
+
+    def get_preset_detail(self, preset_id: int, goods_id: int) -> PresetDetail:
+        data = self.request(
+            "GET",
+            "/merchant/selection/shelf/preset/detail",
+            params={"presetId": preset_id, "goodsId": goods_id},
+        )
+        return parse_preset_detail(data or {})
