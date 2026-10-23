@@ -6,7 +6,7 @@ import json
 import socket
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -287,6 +287,65 @@ def test_upload_pattern_then_run(web):
     assert detail["batch"]["status"] == "DONE"
     assert detail["items"][0]["phase"] in (PHASE_WAIT_PUBLISH, PHASE_SUCCESS)
     assert detail["items"][0]["pictureNo"].startswith("TJ")
+
+
+def test_two_files_one_fails_other_still_succeeds(web):
+    """验收清单第 1 条:第二条失败不影响第一条。"""
+    names = []
+    for filename in ("一.png", "二.png"):
+        names.append(
+            httpx.post(
+                f"{web.base}/api/patterns",
+                params={"filename": filename},
+                content=_tiny_png(web.tmp / filename).read_bytes(),
+            ).json()["name"]
+        )
+
+    # 让第二条的标题生成失败:只对第二次标题请求返回 success=False
+    state = {"n": 0}
+    base_factory = web.runner._client_factory  # noqa: SLF001 - 测试里换掉底层客户端
+
+    def failing_factory():
+        client = base_factory()
+        original = client.generate_titles
+
+        def generate(*args, **kwargs):
+            state["n"] += 1
+            rows = original(*args, **kwargs)
+            if state["n"] == 2:  # TitleRow 是 frozen,只能换新对象
+                return [
+                    replace(row, success=False, error_message="生成失败") for row in rows
+                ]
+            return rows
+
+        client.generate_titles = generate
+        return client
+
+    web.runner._client_factory = failing_factory  # noqa: SLF001
+
+    batch_id = httpx.post(
+        f"{web.base}/api/runs",
+        json={"goodsId": 96, "presetId": 1208, "baseTitle": "x", "patterns": names},
+    ).json()["batchId"]
+    detail = _poll_batch(web.base, batch_id)
+
+    assert detail["batch"]["status"] == "DONE"
+    assert detail["batch"]["failed"] == 1
+    ok_item, bad_item = detail["items"]
+    assert ok_item["phase"] in (PHASE_WAIT_PUBLISH, PHASE_SUCCESS)
+    assert ok_item["error"] is None
+    assert bad_item["error"]
+
+
+def test_history_survives_restart(tmp_path):
+    """验收清单第 2 条:刷新/重启后历史页仍能看到批次(落盘,不只存内存)。"""
+    db = tmp_path / "r.db"
+    reports = ReportStore(db)
+    batch_id = reports.create_batch(96, 1208, "x", total=1)
+    reports.create_job(96, 1208, "a.png", batch_id=batch_id)
+
+    # 新开一个 store 实例模拟进程重启
+    assert ReportStore(db).get_batch(batch_id)["id"] == batch_id
 
 
 def test_upload_rejects_wrong_suffix(web):
