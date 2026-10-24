@@ -103,7 +103,8 @@ uv run temu-pod serve
 
 - **上架**:拖入多张图案 → 选品类 → 填基础标题 → 开始。每张图一条独立 job,
   串行执行;单条失败只标记该条,不影响其它条。跑完的任务出现「发布」按钮,
-  点击时会弹确认框并显示 taskId。
+  点击时会弹确认框并显示 taskId;旁边的「核对」按钮只读平台状态,用来确认
+  上次发布到底成没成。
 - **配置**:标题前缀(默认 `【JIT】`)、后缀、违禁词、品类映射,
   **SKU 勾选面板**(拉取平台现有 SKU,勾子集发布;全不勾 = 发全部),
   以及**套图模板选择**(系统模板 + 自建模板一起列出;不勾 = 沿用系统模板,
@@ -121,6 +122,16 @@ uv run temu-pod publish --job-id 1 --confirm-publish
 必须显式加 `--confirm-publish`,否则直接拒绝、一个请求都不发。已上架成功的 job
 会被本地拦下(本地记录和平台实时状态各查一次),确需重发才加 `--force`。
 
+**发布结果未知时不要重发。** 请求已经发出去、但轮询断网/超时时,命令会提示
+「结果未知」并以退出码 `3` 结束(与明确失败的 `1` 区分),本地状态保持不变。
+这时平台很可能已经上架了,先用核对命令把真实状态取回来:
+
+```bash
+uv run temu-pod sync --job-id 1
+```
+
+`sync` 只读平台、只写本地库,不会发任何发布请求。网页端对应「核对」按钮。
+
 ## 命令一览
 
 | 命令 | 说明 |
@@ -131,6 +142,7 @@ uv run temu-pod publish --job-id 1 --confirm-publish
 | `run --goods-id --preset-id --pattern --base-title [--store-id] [--template-id]` | 上传、标题、提交,停在待发布 |
 | `batch --goods-id --preset-id --pattern --pattern ... --base-title [--template-id]` | 多张图串行,失败项跳过并继续 |
 | `publish --job-id [--confirm-publish] [--force]` | 真实发布并轮询到结束 |
+| `sync --job-id` | 只读平台,把 job 的阶段与 SPU 校正成本地记录(不发布) |
 | `status [--job-id]` | 查看本地 job 与事件时间线 |
 | `serve [--port]` | 启动本地网页(默认 8765) |
 
