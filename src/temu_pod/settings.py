@@ -36,6 +36,9 @@ class CategoryMap:
 
     sku_ids 是**从平台已有 SKU 里挑的子集**,不是新建 SKU:空元组表示不筛选、
     用平台全部 SKU;以后想把挑掉的加回来,只改这一项即可。
+
+    template_ids 是要提交的套图模板:空元组表示沿用系统模板(shelf/init 里的全部);
+    非空时只提交这些模板,自建模板也可以写在这里(地垫就属于这种情况)。
     """
 
     key: str
@@ -43,6 +46,7 @@ class CategoryMap:
     preset_id: int
     store_ids: tuple[int, ...] = ()
     sku_ids: tuple[int, ...] = ()
+    template_ids: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,13 @@ class AppConfig:
                 return category
         return None
 
+    def template_ids_for(self, goods_id: int) -> tuple[int, ...] | None:
+        """None 表示没指定,沿用系统模板;空元组与未配置同义。"""
+        category = self.category_for(goods_id)
+        if category is None or not category.template_ids:
+            return None
+        return category.template_ids
+
     def to_dict(self) -> dict:
         return {
             "title": {
@@ -77,6 +88,7 @@ class AppConfig:
                     "presetId": category.preset_id,
                     "storeIds": list(category.store_ids),
                     "skuIds": list(category.sku_ids),
+                    "templateIds": list(category.template_ids),
                 }
                 for category in self.categories
             ],
@@ -119,6 +131,7 @@ class AppConfig:
                         preset_id=preset_id,
                         store_ids=_as_int_tuple(item.get("storeIds")),
                         sku_ids=_as_int_tuple(item.get("skuIds")),
+                        template_ids=_as_int_tuple(item.get("templateIds")),
                     )
                 )
         return cls(title=title, categories=tuple(categories))
@@ -173,6 +186,9 @@ def validate_config(config: AppConfig) -> list[str]:
         for sku_id in category.sku_ids:
             if sku_id <= 0:
                 problems.append(f"品类 {category.key} 的 SKU {sku_id} 不合法")
+        for template_id in category.template_ids:
+            if template_id <= 0:
+                problems.append(f"品类 {category.key} 的模板 {template_id} 不合法")
 
     for word in config.title.blocked_words:
         if not word.strip():

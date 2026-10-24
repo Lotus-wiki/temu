@@ -1,0 +1,312 @@
+[
+  {
+    "templateId": 2070,
+    "templateName": "矩形地垫2",
+    "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/060cdcbf-3103-4f07-b325-be3df86b8aab.png",
+    "previewObjectKey": "v2/mockup/template-preview/2026/10/23/060cdcbf-3103-4f07-b325-be3df86b8aab.png",
+    "carousel": {
+      "psdFileId": 3071,
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/d09c579c-d851-4e50-b437-20bcbccb0560.png",
+      "sliceCount": 9,
+      "slices": [
+        {
+          "sliceIndex": 1,
+          "sliceName": "组1",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/fe073108-8899-4300-885c-10435daf141f.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/fe073108-8899-4300-885c-10435daf141f.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/6c6f5596-ce21-4396-8b79-9d152e502d13.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 2,
+          "sliceName": "组2",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/074ba64b-93bf-4318-b1a0-926197dc5dc0.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/074ba64b-93bf-4318-b1a0-926197dc5dc0.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/9f6560fb-4eb3-425f-af3e-23666726383d.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 3,
+          "sliceName": "组3",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/1e437a64-e404-4fbe-a0bc-5858772d8335.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/1e437a64-e404-4fbe-a0bc-5858772d8335.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/389db634-26ff-46ae-98b1-f21c29aa6c8a.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 4,
+          "sliceName": "组4",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/a5a5a3b6-e2f8-4c96-b90d-ebdc2ed348fd.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/a5a5a3b6-e2f8-4c96-b90d-ebdc2ed348fd.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/a1215486-6f21-47eb-876e-40a144e2678c.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 5,
+          "sliceName": "组5",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/52150809-7316-48c1-9a5e-c0a21249a970.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/52150809-7316-48c1-9a5e-c0a21249a970.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/5ec2cb02-a785-4bca-9b7f-58d70622ccea.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 6,
+          "sliceName": "组6",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/30461aab-292d-493a-9d86-256129e260d5.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/30461aab-292d-493a-9d86-256129e260d5.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/fa678600-db4a-4726-9a5b-0329f15eb917.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 7,
+          "sliceName": "组 7",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/52bf44f7-1dd1-4eaa-8580-63633ed50121.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/52bf44f7-1dd1-4eaa-8580-63633ed50121.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/ff2c320d-34aa-4331-8c53-a95b8ed38b6f.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 8,
+          "sliceName": "组 8",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/ae8171dc-194d-4ba8-bfba-9ca511a24de9.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/ae8171dc-194d-4ba8-bfba-9ca511a24de9.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/40ea27c7-6454-44a3-8e79-58303582ca38.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 9,
+          "sliceName": "组 9",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/df0a0cbb-cff3-402b-af98-f1a2cb79671b.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/df0a0cbb-cff3-402b-af98-f1a2cb79671b.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/c35cea04-767b-4b05-be7e-1646e02385c3.json",
+          "needMockup": true
+        }
+      ]
+    },
+    "skuPreview": {
+      "psdFileId": 3072,
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/82e76f9c-58d1-45c4-89f1-9b9e889f82b1.png",
+      "sliceCount": 4,
+      "slices": [
+        {
+          "sliceIndex": 1,
+          "sliceName": "组 1",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/9db544b8-f06c-4627-a4d6-efabe007a867.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/9db544b8-f06c-4627-a4d6-efabe007a867.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/5568b61a-da51-4456-a542-d56309428c12.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 2,
+          "sliceName": "组 2",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/e8be49b0-852d-4620-9448-41af33d48a0c.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/e8be49b0-852d-4620-9448-41af33d48a0c.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/e93f8b64-893f-4294-8413-3d9f5e1b7fbc.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 3,
+          "sliceName": "组 3",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/bc706c4f-cbc9-46e8-be3b-396a518564b1.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/bc706c4f-cbc9-46e8-be3b-396a518564b1.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/56abe148-63a2-46a3-9923-cc938d138e00.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 4,
+          "sliceName": "组 4",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/23/be213c62-8128-4782-b2e4-c3d50ed51474.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/23/be213c62-8128-4782-b2e4-c3d50ed51474.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/23/6949108a-c836-499d-a37f-053e6ad3b24e.json",
+          "needMockup": true
+        }
+      ]
+    }
+  },
+  {
+    "templateId": 2040,
+    "templateName": "矩形地垫",
+    "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/a5879d46-ef02-4d5f-abea-22dbeb433031.png",
+    "previewObjectKey": "v2/mockup/template-preview/2026/10/22/a5879d46-ef02-4d5f-abea-22dbeb433031.png",
+    "carousel": {
+      "psdFileId": 3018,
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/d6ebc57a-728a-445a-91a2-cc750377b445.png",
+      "sliceCount": 9,
+      "slices": [
+        {
+          "sliceIndex": 1,
+          "sliceName": "组1",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/528b69a7-8ce6-468d-8900-37770361113e.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/528b69a7-8ce6-468d-8900-37770361113e.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/ea1fc33f-9886-4625-bb1c-8dac847b909b.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 2,
+          "sliceName": "组2",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/2a37b74b-14a7-4299-9a63-1293c92c33a0.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/2a37b74b-14a7-4299-9a63-1293c92c33a0.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/4ca17c6c-89bf-4e98-89b0-d8f2d96797c3.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 3,
+          "sliceName": "组3",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/2f2f1d3a-8a96-4b8b-b531-b00ba709b6b2.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/2f2f1d3a-8a96-4b8b-b531-b00ba709b6b2.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/7b5db26c-833f-476c-bf50-b1188e8c9da1.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 4,
+          "sliceName": "组4",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/dc651a56-bd9d-47bd-a959-51223f769c91.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/dc651a56-bd9d-47bd-a959-51223f769c91.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/29b0aa17-0eba-421c-a025-6f6bf5e13882.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 5,
+          "sliceName": "组5",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/9d18b138-1ca1-460d-8d3b-aa0d40ba4be9.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/9d18b138-1ca1-460d-8d3b-aa0d40ba4be9.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/ed16b8c2-e73f-41ab-a6bc-c48f229796e6.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 6,
+          "sliceName": "组6",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/42258b00-17c7-41a9-8c0c-9e8da34b5024.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/42258b00-17c7-41a9-8c0c-9e8da34b5024.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/459d6a49-6e44-4892-b2f6-9ae820a58fe9.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 7,
+          "sliceName": "组 7",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/d8f1c36d-0405-4c1b-b646-92650856f8bc.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/d8f1c36d-0405-4c1b-b646-92650856f8bc.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/547b69b0-0122-4d5f-a825-38b63631c669.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 8,
+          "sliceName": "组 8",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/31ccc134-5813-44af-b7e0-8a7574350720.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/31ccc134-5813-44af-b7e0-8a7574350720.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/e7b0f1ab-b038-4a4c-837d-b2d1b2282032.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 9,
+          "sliceName": "组 9",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/f2e461d4-ba9b-420f-94de-79bfd90d90f3.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/f2e461d4-ba9b-420f-94de-79bfd90d90f3.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/6c830b2e-5f01-4dab-a9ff-abfcb74ae4c6.json",
+          "needMockup": true
+        }
+      ]
+    },
+    "skuPreview": {
+      "psdFileId": 3019,
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/5b6fd6a2-1c7b-4415-85cf-b27ec40de124.png",
+      "sliceCount": 4,
+      "slices": [
+        {
+          "sliceIndex": 1,
+          "sliceName": "组 1",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/c76c7c42-e2d7-4b36-8539-0e558b26fb0d.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/c76c7c42-e2d7-4b36-8539-0e558b26fb0d.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/a26cda22-3439-4f7b-9c1d-848858513fa6.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 2,
+          "sliceName": "组 2",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/6d3ebb58-b214-4bfb-9dbd-597873aea455.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/6d3ebb58-b214-4bfb-9dbd-597873aea455.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/4300661f-fc78-42c0-b1af-39ab1b2ded3d.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 3,
+          "sliceName": "组 3",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/a6bf2bf0-00d9-4b6e-8bcc-be35e9ce5183.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/a6bf2bf0-00d9-4b6e-8bcc-be35e9ce5183.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/4c7e8ca7-db06-423f-ab30-84d5e0232fc6.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 4,
+          "sliceName": "组 4",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/22/65fdebfc-1b52-4a92-806f-b9b3165091a9.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/22/65fdebfc-1b52-4a92-806f-b9b3165091a9.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/22/99ea0282-5cde-4906-a245-f9e3fe80db5e.json",
+          "needMockup": true
+        }
+      ]
+    }
+  },
+  {
+    "templateId": 1427,
+    "templateName": "化妆包",
+    "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/2c583a34-5d4c-4d01-a4b5-c57ca422f813.png",
+    "previewObjectKey": "v2/mockup/template-preview/2026/10/04/2c583a34-5d4c-4d01-a4b5-c57ca422f813.png",
+    "carousel": {
+      "psdFileId": 2078,
+      "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/b1b9aec3-56c2-44fb-9734-3100bfc274df.png",
+      "sliceCount": 6,
+      "slices": [
+        {
+          "sliceIndex": 1,
+          "sliceName": "组1",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/535bdf8d-dffd-40e6-9d93-7e097afa8a81.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/04/535bdf8d-dffd-40e6-9d93-7e097afa8a81.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/04/6350567f-c087-4a9c-95f1-3e69298f7f2d.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 2,
+          "sliceName": "组2",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/72275c7a-edbc-406e-a2aa-2b380cf0a6bc.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/04/72275c7a-edbc-406e-a2aa-2b380cf0a6bc.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/04/8a649f26-28ab-4bfc-92a1-3386c5e18e95.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 3,
+          "sliceName": "组3",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/e00230ff-4c61-46e0-b061-79425790e0b6.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/04/e00230ff-4c61-46e0-b061-79425790e0b6.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/04/4d39c689-3f23-4198-8020-8d9ac7cbecdd.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 4,
+          "sliceName": "组4",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/662aeb29-a54f-4410-b7e8-c9f326ea10a1.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/04/662aeb29-a54f-4410-b7e8-c9f326ea10a1.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/04/6a460947-a597-48ac-8719-a645e6c136fc.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 5,
+          "sliceName": "组5",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/ca204ffb-f3c2-4a7f-9d15-2c45547ff379.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/04/ca204ffb-f3c2-4a7f-9d15-2c45547ff379.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/04/dda9a6c2-4dce-47c2-8ba2-96a50aa651e0.json",
+          "needMockup": true
+        },
+        {
+          "sliceIndex": 6,
+          "sliceName": "组6",
+          "previewUrl": "https://taojin-prod-public-assets.oss-cn-hangzhou.aliyuncs.com/v2/mockup/template-preview/2026/10/04/a2d74d84-693f-4880-bf3d-f17ac7256562.png",
+          "previewObjectKey": "v2/mockup/template-preview/2026/10/04/a2d74d84-693f-4880-bf3d-f17ac7256562.png",
+          "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/2026/10/04/5f5513d3-95b1-407e-827c-d3a7907a4de5.json",
+          "needMockup": true
+        }
+      ]
+    },
+    "skuPreview": null
+  }
+]

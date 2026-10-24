@@ -6,6 +6,8 @@ import copy
 
 from temu_pod.config import PUBLISH_MODE_REVIEW_FIRST
 from temu_pod.models import (
+    CustomTemplateRef,
+    CustomTemplateSlice,
     GalleryImage,
     GoodsDetail,
     MockupTemplateRef,
@@ -20,6 +22,9 @@ from temu_pod.titles import normalize_row
 MAX_CAROUSEL_PER_TEMPLATE = 10
 
 SCENE_CODE = "MOCKUP_TEMPLATE_PREVIEW"
+
+# 自建模板的切片多带一个 bizType;系统模板没有这个键
+CUSTOM_BIZ_TYPE = "MOCKUP_TEMPLATE"
 
 # ---- 前端提交时的固定键序(与抓包逐字段核对过,不要随手调换) ----
 
@@ -104,9 +109,21 @@ def template_key(template_id: int) -> str:
     return f"template-{template_id}"
 
 
-def _image_dict(template_id: int, image: TemplateImageRef, sort_no: int) -> dict:
+def custom_template_key(template_id: int) -> str:
+    """自建模板的 key 前缀与系统模板不同,镜像前端 Rr()。"""
+    return f"merchant-template-{template_id}"
+
+
+def _image_dict(
+    template_id: int,
+    image: TemplateImageRef,
+    sort_no: int,
+    *,
+    key: str | None = None,
+) -> dict:
     """17 个键按前端提交的固定顺序构造,顺序不对会被载荷比对测试抓到。"""
-    key = template_key(template_id)
+    if key is None:
+        key = template_key(template_id)
     return {
         "templateId": template_id,
         "templateKey": key,
@@ -136,23 +153,43 @@ def _template_images(
     sku_value_ids 不为 None 时只保留绑定在被选 SKU 上的预览切片:SKU 被挑掉了,
     指向它的预览图不能留着(会变成指向不存在规格的悬空引用)。
     """
+    key = template.template_key_override or template_key(template.template_id)
     carousel = [i for i in template.images if i.image_type == "CAROUSEL"][:MAX_CAROUSEL_PER_TEMPLATE]
     images = [
-        _image_dict(template.template_id, image, index + 1) for index, image in enumerate(carousel)
+        _image_dict(template.template_id, image, index + 1, key=key)
+        for index, image in enumerate(carousel)
     ]
     for image in template.images:
         if image.image_type != "SKU_PREVIEW":
             continue
         if sku_value_ids is not None and image.goods_sku_spec_value_id not in sku_value_ids:
             continue
-        images.append(_image_dict(template.template_id, image, image.sort_no))
+        images.append(_image_dict(template.template_id, image, image.sort_no, key=key))
     return images
 
 
 def build_mockup_templates(
-    init: ShelfInit, sku_value_ids: set[int] | None = None
+    init: ShelfInit,
+    sku_value_ids: set[int] | None = None,
+    template_ids: tuple[int, ...] | None = None,
 ) -> list[dict]:
-    """模板对象 8 个键;模板级 previewUrl 固定空串。"""
+    """模板对象 8 个键;模板级 previewUrl 固定空串。
+
+    template_ids 不为 None 时只保留选中的系统模板(自建模板不在这里)。
+    """
+    return build_system_templates(
+        [
+            t
+            for t in init.mockup_templates
+            if template_ids is None or t.template_id in template_ids
+        ],
+        sku_value_ids,
+    )
+
+
+def build_system_templates(
+    templates: list[MockupTemplateRef], sku_value_ids: set[int] | None = None
+) -> list[dict]:
     return [
         {
             "templateId": template.template_id,
@@ -164,8 +201,156 @@ def build_mockup_templates(
             "previewUrl": "",
             "images": _template_images(template, sku_value_ids),
         }
-        for template in init.mockup_templates
+        for template in templates
     ]
+
+
+def build_custom_mockup_template(template: CustomTemplateRef, goods: GoodsDetail) -> dict:
+    """把账号自建模板转成提交体里的模板对象(镜像前端 gm()/Oi())。
+
+    与系统模板的区别:templateKey 用 merchant-template-{id}、ownerType 固定 MERCHANT、
+    imageSource 是 CUSTOM_TEMPLATE,且每张图多一个 bizType。
+    """
+    key = custom_template_key(template.template_id)
+    images: list[dict] = []
+
+    # 轮播切片按原顺序重新编号 sortNo;超过上限的部分平台不认,截掉
+    for index, slice_ in enumerate(template.carousel.slices[:MAX_CAROUSEL_PER_TEMPLATE]):
+        images.append(
+            _custom_image(
+                template_id=template.template_id,
+                key=key,
+                image_type="CAROUSEL",
+                psd_file_id=template.carousel.psd_file_id,
+                slice_=slice_,
+                sort_no=index + 1,
+                sku_key=None,
+            )
+        )
+
+    sku_preview = template.sku_preview
+    if sku_preview is not None:
+        for slice_ in sku_preview.slices:
+            images.append(
+                _custom_image(
+                    template_id=template.template_id,
+                    key=key,
+                    image_type="SKU_PREVIEW",
+                    psd_file_id=sku_preview.psd_file_id,
+                    slice_=slice_,
+                    sort_no=slice_.slice_index,
+                    # 自建模板的预览切片只要求一个具体 skuKey,前端用 goods 的第一个 SKU
+                    sku_key=goods.first_sku_key or "DEFAULT_SKU",
+                )
+            )
+
+    return {
+        "templateId": template.template_id,
+        "templateKey": key,
+        "templateName": template.template_name,
+        "ownerType": "MERCHANT",
+        "sourceTemplateId": template.template_id,
+        "previewObjectKey": template.preview_object_key,
+        "previewUrl": template.preview_url,
+        "images": images,
+    }
+
+
+def _custom_image(
+    *,
+    template_id: int,
+    key: str,
+    image_type: str,
+    psd_file_id: int | None,
+    slice_: CustomTemplateSlice,
+    sort_no: int,
+    sku_key: str | None,
+) -> dict:
+    """自建模板切片:18 个键 = 系统模板的 17 键 + bizType,bizType 排在 sceneCode 之前。"""
+    return {
+        "templateId": template_id,
+        "templateKey": key,
+        "imageType": image_type,
+        "imageSource": "CUSTOM_TEMPLATE",
+        "psdFileId": psd_file_id,
+        "sliceIndex": slice_.slice_index,
+        "sourceObjectKey": slice_.preview_object_key,
+        "previewUrl": slice_.preview_url or "",
+        "needMockup": slice_.need_mockup,
+        "sortNo": sort_no,
+        "skuKey": sku_key,
+        "goodsSkuId": None,
+        "goodsSkuSpecId": None,
+        "goodsSkuSpecValueId": None,
+        "specName": None,
+        "specValue": None,
+        "bizType": CUSTOM_BIZ_TYPE,
+        "sceneCode": SCENE_CODE,
+    }
+
+
+def build_selected_templates(
+    init: ShelfInit,
+    custom_templates: list[CustomTemplateRef],
+    goods: GoodsDetail,
+    template_ids: tuple[int, ...] | None,
+    sku_value_ids: set[int] | None = None,
+) -> list[dict]:
+    """合并系统模板与自建模板,并按 templateIds 过滤。
+
+    template_ids 为空:沿用系统模板的全部(与加入自建模板之前的行为一致)。
+    自建模板必须显式点名才提交——平台默认也只勾第一个,不会自动把账号下所有
+    自建模板都发出去。
+    """
+    if not template_ids:
+        return build_system_templates(init.mockup_templates, sku_value_ids)
+
+    wanted = set(template_ids)
+    system = [t for t in init.mockup_templates if t.template_id in wanted]
+    custom = [t for t in custom_templates if t.template_id in wanted]
+    return [
+        *build_system_templates(system, sku_value_ids),
+        *(build_custom_mockup_template(template, goods) for template in custom),
+    ]
+
+
+def check_template_selection(
+    init: ShelfInit,
+    custom_templates: list[CustomTemplateRef],
+    template_ids: tuple[int, ...] | None,
+) -> list[str]:
+    """返回模板选择的问题清单。空列表才允许提交。
+
+    "没有选模板"是用户在网页上最常撞到的一堵墙,所以这里把可选模板一并说清,
+    而不是只丢一句平台报错。
+    """
+    if not template_ids:
+        if init.mockup_templates:
+            return []
+        available = _describe_templates(custom_templates)
+        hint = f"账号下可用的自建模板:{available}" if available else "账号下也没有自建模板"
+        return [
+            "没有选模板:该商品在平台上没有系统模板,请在配置里指定自建模板 templateIds"
+            f"({hint})"
+        ]
+
+    known = {t.template_id for t in init.mockup_templates} | {
+        t.template_id for t in custom_templates
+    }
+    missing = [str(i) for i in template_ids if i not in known]
+    if missing:
+        available = _describe_templates(custom_templates)
+        return [
+            f"模板 {('、'.join(missing))} 不存在或不属于这个账号"
+            + (f";可用自建模板:{available}" if available else "")
+        ]
+    return []
+
+
+def _describe_templates(templates: list[CustomTemplateRef]) -> str:
+    return "、".join(
+        f"{t.template_id}「{t.template_name}」({t.image_count} 张)" for t in templates
+    )
 
 
 def build_carousel_orders(templates: list[dict]) -> list[dict]:
@@ -416,12 +601,22 @@ def build_submit_payload(
     public_base_url: str,
     store_ids: list[int] | None = None,
     sku_ids: tuple[int, ...] | None = None,
+    template_ids: tuple[int, ...] | None = None,
+    custom_templates: list[CustomTemplateRef] | None = None,
 ) -> dict:
     """按 17 个顶层键的顺序组装提交体;模板与轮播共用同一份图片对象。
 
     sku_ids 非 None 时只提交这些 SKU,并同步裁掉模板里指向其它 SKU 的预览切片。
+    模板来自两处:shelf/init 的系统模板 + 账号自建模板(由 template_ids 点名),
+    只取其中一处都会漏——地垫没有系统模板,化妆包没有自建模板。
     """
-    templates = build_mockup_templates(init, sku_value_ids_of(preset, sku_ids))
+    templates = build_selected_templates(
+        init,
+        list(custom_templates or []),
+        goods,
+        template_ids,
+        sku_value_ids_of(preset, sku_ids),
+    )
     attributes = build_attributes(preset, public_base_url)
     skus = build_skus(preset, sku_ids)
 

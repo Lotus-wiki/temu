@@ -52,6 +52,7 @@ def run_batch(
     title_suffix: str = "",
     blocked_words: list[str] | None = None,
     sku_ids: tuple[int, ...] | None = None,
+    template_ids: tuple[int, ...] | None = None,
     on_item: Callable[[BatchItem], None] | None = None,
     batch_id: int | None = None,
 ) -> BatchResult:
@@ -83,6 +84,7 @@ def run_batch(
                 title_suffix=title_suffix,
                 blocked_words=blocked_words,
                 sku_ids=sku_ids,
+                template_ids=template_ids,
                 batch_id=batch_id,
             )
             item = BatchItem(

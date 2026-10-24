@@ -283,6 +283,55 @@ class Handler(BaseHTTPRequestHandler):
             body["presetSkuIds"] = preset_sku_ids
         self._send_json(body)
 
+    def _get_goods_templates(self, params: dict, query: dict) -> None:
+        """列出这个商品可用的套图模板:系统模板 + 账号自建模板,只读。
+
+        平台把两者分开放,网页上必须一起显示——地垫一个系统模板都没有,
+        只在 shelf/init 里找的话,配置页会是一片空白。
+        """
+        goods_id = int(params["goods_id"])
+        client = self.context.make_client()
+        try:
+            init = client.get_shelf_init(goods_id)
+            custom = client.list_custom_templates()
+        finally:
+            client.close()
+
+        items: list[dict[str, Any]] = [
+            {
+                "templateId": template.template_id,
+                "templateName": template.template_name,
+                "ownerType": template.owner_type or "ADMIN",
+                "source": "SYSTEM",
+                "carouselCount": sum(
+                    1 for i in template.images if i.image_type == "CAROUSEL"
+                ),
+                "skuPreviewCount": sum(
+                    1 for i in template.images if i.image_type == "SKU_PREVIEW"
+                ),
+            }
+            for template in init.mockup_templates
+        ]
+        items.extend(
+            {
+                "templateId": template.template_id,
+                "templateName": template.template_name,
+                "ownerType": "MERCHANT",
+                "source": "CUSTOM",
+                "carouselCount": len(template.carousel.slices),
+                "skuPreviewCount": len(template.sku_preview.slices) if template.sku_preview else 0,
+            }
+            for template in custom
+        )
+        self._send_json(
+            {
+                "goodsId": goods_id,
+                "templates": items,
+                # 一个都没有时,前端要明确提示「先去平台建模板」而不是静默留空
+                "hasSystemTemplates": bool(init.mockup_templates),
+            }
+        )
+
     def _get_run(self, params: dict, query: dict) -> None:
         batch_id = int(params["id"])
         batch = self.context.reports.get_batch(batch_id)
@@ -374,6 +423,7 @@ class Handler(BaseHTTPRequestHandler):
             title_suffix=config.title.suffix,
             blocked_words=config.title.blocked_words,
             sku_ids=config.sku_ids_for(goods_id),
+            template_ids=config.template_ids_for(goods_id),
         )
         self._send_json({"batchId": batch_id})
 
@@ -513,6 +563,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/batches$"), "_get_batches"),
     ("GET", re.compile(r"^/api/batches/(?P<id>\d+)$"), "_get_batch"),
     ("GET", re.compile(r"^/api/goods/(?P<goods_id>\d+)/skus$"), "_get_goods_skus"),
+    ("GET", re.compile(r"^/api/goods/(?P<goods_id>\d+)/templates$"), "_get_goods_templates"),
     ("GET", re.compile(r"^/api/runs/(?P<id>\d+)$"), "_get_run"),
     ("PUT", re.compile(r"^/api/config$"), "_put_config"),
     ("POST", re.compile(r"^/api/patterns$"), "_post_patterns"),

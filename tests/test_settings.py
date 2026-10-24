@@ -114,4 +114,25 @@ def test_to_dict_uses_camel_case_for_the_web_layer():
         "presetId": 1208,
         "storeIds": [1216],
         "skuIds": [330],
+        "templateIds": [],
     }
+
+
+def test_template_ids_round_trip_and_none_when_empty(tmp_path):
+    """templateIds 是「这条品类用哪些套图模板」;没填表示沿用系统模板。"""
+    store = SettingsStore(tmp_path / "s.db")
+    store.save(AppConfig(categories=(CategoryMap("地垫", 95, 1226, (1216,), (350,), (2070,)),)))
+    loaded = store.load()
+    assert loaded.category_for(95).template_ids == (2070,)
+    assert loaded.template_ids_for(95) == (2070,)
+    assert loaded.template_ids_for(96) is None
+
+
+def test_empty_template_ids_means_use_system_templates(tmp_path):
+    config = AppConfig(categories=(CategoryMap("化妆包", 96, 1208),))
+    assert config.template_ids_for(96) is None
+
+
+def test_validate_rejects_non_positive_template_id():
+    config = AppConfig(categories=(CategoryMap("地垫", 95, 1226, (), (), (0,)),))
+    assert any("模板" in problem for problem in validate_config(config))

@@ -29,6 +29,7 @@ class RunRequest:
     title_suffix: str = ""
     blocked_words: tuple[str, ...] = ()
     sku_ids: tuple[int, ...] | None = None
+    template_ids: tuple[int, ...] | None = None
 
 
 class BatchRunner:
@@ -54,6 +55,7 @@ class BatchRunner:
         title_suffix: str = "",
         blocked_words: tuple[str, ...] = (),
         sku_ids: tuple[int, ...] | None = None,
+        template_ids: tuple[int, ...] | None = None,
     ) -> int:
         """建批次并入队,立刻返回 batchId;跑图在后台线程里串行进行。"""
         if self._closed:
@@ -75,6 +77,7 @@ class BatchRunner:
                 title_suffix=title_suffix,
                 blocked_words=blocked_words,
                 sku_ids=sku_ids,
+                template_ids=template_ids,
             )
         )
         return batch_id
@@ -118,6 +121,7 @@ class BatchRunner:
                 title_suffix=request.title_suffix,
                 blocked_words=list(request.blocked_words),
                 sku_ids=request.sku_ids,
+                template_ids=request.template_ids,
                 batch_id=request.batch_id,
             )
         except Exception as exc:  # 兜底:批次不能永远停在 RUNNING

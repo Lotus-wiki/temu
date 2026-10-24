@@ -20,6 +20,9 @@ const state = {
   skuGoodsId: null,
   skuSelected: new Set(),
   skuOutside: new Set(),  // 平台有、预设里没有的 SKU:选了也发不出去
+  templateGoodsId: null,
+  templateSelected: new Set(),
+  templateHasSystem: true,
 };
 
 // ---- 基础设施 ----
@@ -309,11 +312,21 @@ function renderCategories() {
     tr.append(
       el("td", "", (category.skuIds || []).length ? category.skuIds.join(",") : "全部")
     );
+    tr.append(
+      el(
+        "td",
+        "",
+        (category.templateIds || []).length ? category.templateIds.join(",") : "系统默认"
+      )
+    );
 
     const actions = el("td");
     const pick = el("button", "", "选 SKU");
     pick.type = "button";
     pick.addEventListener("click", () => loadSkus(category));
+    const pickTemplate = el("button", "", "选模板");
+    pickTemplate.type = "button";
+    pickTemplate.addEventListener("click", () => loadTemplates(category));
     const remove = el("button", "danger", "删除");
     remove.type = "button";
     remove.addEventListener("click", () => {
@@ -321,7 +334,7 @@ function renderCategories() {
       renderCategoryOptions();
       renderCategories();
     });
-    actions.append(pick, " ", remove);
+    actions.append(pick, " ", pickTemplate, " ", remove);
     tr.append(actions);
     return tr;
   });
@@ -420,6 +433,95 @@ function applySku() {
   setStatus(`已为 ${category.key} 选择 ${category.skuIds.length} 个 SKU(记得保存配置)`, "ok");
 }
 
+async function loadTemplates(category) {
+  setStatus(`正在拉取 goods ${category.goodsId} 的套图模板…`);
+  try {
+    const body = await api(`/api/goods/${category.goodsId}/templates`);
+    state.templateGoodsId = category.goodsId;
+    state.templateHasSystem = body.hasSystemTemplates;
+    // 平台会把已删掉的模板从账号里移除:配置里留着的旧 id 别当成有效选项
+    const available = new Set(body.templates.map((template) => template.templateId));
+    state.templateSelected = new Set(
+      (category.templateIds || []).filter((id) => available.has(id))
+    );
+
+    const custom = body.templates.filter((template) => template.source === "CUSTOM").length;
+    const system = body.templates.length - custom;
+    let title = `${category.key} · goods ${category.goodsId} 共 ${system} 个系统模板、${custom} 个自建模板`;
+    if (!body.hasSystemTemplates) {
+      // 地垫一个系统模板都没有,不选模板平台会直接报「没有选模板」
+      title += ";该商品没有系统模板,必须勾至少一个自建模板";
+    }
+    document.getElementById("template-title").textContent = title + "。不勾 = 沿用系统模板";
+    renderTemplates(body.templates);
+    setStatus("");
+  } catch (err) {
+    setStatus(`拉取模板失败:${err.message}`, "error");
+  }
+}
+
+function renderTemplates(templates) {
+  const list = document.getElementById("template-list");
+  if (!templates.length) {
+    list.replaceChildren(
+      el("li", "", "平台里一个模板都没有:先去平台侧建套图模板,本地才能发")
+    );
+    return;
+  }
+  const rows = templates.map((template) => {
+    const row = el("li");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = state.templateSelected.has(template.templateId);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) state.templateSelected.add(template.templateId);
+      else state.templateSelected.delete(template.templateId);
+    });
+
+    const label = el("label");
+    label.append(
+      checkbox,
+      el("span", "sku-name", ` ${template.templateName || template.templateId}`),
+      el(
+        "span",
+        "sku-meta",
+        ` · ${template.source === "CUSTOM" ? "自建" : "系统"} · ${template.templateId}` +
+          ` · 主图 ${template.carouselCount} 张` +
+          (template.skuPreviewCount ? ` · SKU 图 ${template.skuPreviewCount} 张` : "")
+      )
+    );
+    row.append(label);
+    return row;
+  });
+  list.replaceChildren(...rows);
+}
+
+function applyTemplate() {
+  const category = (state.config.categories || []).find(
+    (item) => item.goodsId === state.templateGoodsId
+  );
+  if (!category) {
+    setStatus("先点某个品类的「选模板」", "error");
+    return;
+  }
+  if (!state.templateSelected.size && !state.templateHasSystem) {
+    // 本地先拦下:真发出去平台只会回「提交载荷校验未通过:没有选模板」
+    setStatus(
+      `goods ${category.goodsId} 没有系统模板,至少要勾一个自建模板,否则提交会被平台拒`,
+      "error"
+    );
+    return;
+  }
+  category.templateIds = [...state.templateSelected];
+  renderCategories();
+  setStatus(
+    category.templateIds.length
+      ? `已为 ${category.key} 选择 ${category.templateIds.length} 个模板(记得保存配置)`
+      : `已为 ${category.key} 清空模板选择,将沿用系统模板(记得保存配置)`,
+    "ok"
+  );
+}
+
 async function saveConfig() {
   const blocked = document
     .getElementById("cfg-blocked")
@@ -467,7 +569,14 @@ function addCategory() {
     setStatus(`goodsId ${goodsId} 已经被别的品类占用`, "error");
     return;
   }
-  state.config.categories.push({ key, goodsId, presetId, storeIds, skuIds: [] });
+  state.config.categories.push({
+    key,
+    goodsId,
+    presetId,
+    storeIds,
+    skuIds: [],
+    templateIds: [],
+  });
   renderCategoryOptions();
   renderCategories();
   document.getElementById("new-key").value = "";
@@ -567,6 +676,7 @@ function bind() {
   document.getElementById("save-config").addEventListener("click", saveConfig);
   document.getElementById("add-category").addEventListener("click", addCategory);
   document.getElementById("apply-sku").addEventListener("click", applySku);
+  document.getElementById("apply-template").addEventListener("click", applyTemplate);
   document.getElementById("refresh-history").addEventListener("click", loadHistory);
 }
 

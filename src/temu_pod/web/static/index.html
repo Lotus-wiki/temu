@@ -39,7 +39,7 @@
         <button id="start" type="button" class="primary">开始</button>
       </div>
 
-      <p class="hint">标题前缀、违禁词、SKU 子集都取自「配置」页;发布必须逐条点按钮并确认。</p>
+      <p class="hint">标题前缀、违禁词、SKU 子集、套图模板都取自「配置」页;发布必须逐条点按钮并确认。</p>
       <ul id="items" class="items"></ul>
     </section>
 
@@ -61,7 +61,7 @@
       <h2>品类映射</h2>
       <table class="table">
         <thead>
-          <tr><th>名称</th><th>goodsId</th><th>presetId</th><th>storeIds</th><th>SKU</th><th>操作</th></tr>
+          <tr><th>名称</th><th>goodsId</th><th>presetId</th><th>storeIds</th><th>SKU</th><th>模板</th><th>操作</th></tr>
         </thead>
         <tbody id="cfg-categories"></tbody>
       </table>
@@ -78,6 +78,11 @@
       <p class="hint" id="sku-title">点品类行里的「选 SKU」拉取平台现有 SKU;全不勾 = 发全部,勾几个 = 只发这几个。</p>
       <ul id="sku-list" class="skus"></ul>
       <button id="apply-sku" type="button">应用到该品类</button>
+
+      <h2>套图模板</h2>
+      <p class="hint" id="template-title">点品类行里的「选模板」从平台模板里挑;不勾 = 沿用系统默认模板,系统一个都没有时(例如地垫)必须勾。</p>
+      <ul id="template-list" class="skus"></ul>
+      <button id="apply-template" type="button">应用到该品类</button>
 
       <p class="row">
         <button id="save-config" type="button" class="primary">保存配置</button>

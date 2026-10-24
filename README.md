@@ -50,8 +50,18 @@ uv run temu-pod goods 96
 uv run temu-pod goods 96 --preset-id 1208
 ```
 
-输出商品标题、类目、店铺、可用模板(轮播/SKU 预览图数量)、SKU 规格列与取值;
+输出商品标题、类目、店铺、系统模板(轮播/SKU 预览图数量)、SKU 规格列与取值;
 带 `--preset-id` 时再打印预设的保存范围与 SKU 数量。
+
+> 平台把套图模板分两处存放:`shelf/init` 只返回**系统模板**,账号自建的模板在
+> `/merchant/mockup-templates/options`。矩形地垫(95)一个系统模板都没有,必须显式
+> 指定自建模板才发得出去——用下面的命令查:
+
+```bash
+uv run temu-pod templates 95
+```
+
+输出「系统模板」与「自建模板」两段,自建模板给出 templateId 与张数。
 
 ### 3. 上传图案并提交(写到"待发布"为止)
 
@@ -62,6 +72,16 @@ uv run temu-pod run --goods-id 96 --preset-id 1208 \
 
 `--pattern` 可重复,一次提交多张印花图。命令打印 `job`、`task` 与阶段;
 **不会调用发布**,任务停在"待上架"。
+
+没有系统模板的商品(例如矩形地垫)必须用 `--template-id` 指定自建模板,可重复:
+
+```bash
+uv run temu-pod run --goods-id 95 --preset-id 1226   --pattern files/1.png --base-title "地垫" --template-id 2070
+```
+
+不传 `--template-id` 时沿用系统模板,行为与之前一致。本地提交前会先核对模板:
+没配且没有系统模板时直接拦下,并列出账号下可用的自建模板(id、名称、张数),
+一个 `task/submit` 都不会发。
 
 先检查渲染:
 
@@ -81,7 +101,9 @@ uv run temu-pod serve
   串行执行;单条失败只标记该条,不影响其它条。跑完的任务出现「发布」按钮,
   点击时会弹确认框并显示 taskId。
 - **配置**:标题前缀(默认 `【JIT】`)、后缀、违禁词、品类映射,
-  以及**SKU 勾选面板**(拉取平台现有 SKU,勾子集发布;全不勾 = 发全部)。
+  **SKU 勾选面板**(拉取平台现有 SKU,勾子集发布;全不勾 = 发全部),
+  以及**套图模板选择**(系统模板 + 自建模板一起列出;不勾 = 沿用系统模板,
+  商品没有系统模板时至少勾一个,否则本地会拦下)。
 - **历史**:批次列表 → 每条 job 的阶段、图号、SPU、错误与事件时间线。
 
 服务只监听 `127.0.0.1`,写请求校验 Origin;页面不引用任何外网资源。
@@ -100,9 +122,10 @@ uv run temu-pod publish --job-id 1 --confirm-publish
 | 命令 | 说明 |
 |---|---|
 | `login --token-json <文件>` | 导入浏览器导出的 token |
-| `goods <goodsId> [--preset-id]` | 只读:商品/预设/模板/SKU 概况 |
-| `run --goods-id --preset-id --pattern --base-title [--store-id]` | 上传、标题、提交,停在待发布 |
-| `batch --goods-id --preset-id --pattern --pattern ... --base-title` | 多张图串行,失败项跳过并继续 |
+| `goods <goodsId> [--preset-id]` | 只读:商品/预设/系统模板/SKU 概况 |
+| `templates <goodsId>` | 只读:系统模板 + 自建模板(都带张数) |
+| `run --goods-id --preset-id --pattern --base-title [--store-id] [--template-id]` | 上传、标题、提交,停在待发布 |
+| `batch --goods-id --preset-id --pattern --pattern ... --base-title [--template-id]` | 多张图串行,失败项跳过并继续 |
 | `publish --job-id [--confirm-publish] [--force]` | 真实发布并轮询到结束 |
 | `status [--job-id]` | 查看本地 job 与事件时间线 |
 | `serve [--port]` | 启动本地网页(默认 8765) |

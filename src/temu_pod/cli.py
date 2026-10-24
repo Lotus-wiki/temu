@@ -77,7 +77,7 @@ def _print_shelf_init(init: ShelfInit) -> None:
         print("店铺: -")
 
     if init.mockup_templates:
-        print("模板:")
+        print("系统模板:")
         for template in init.mockup_templates:
             carousel = sum(1 for i in template.images if i.image_type == "CAROUSEL")
             sku_preview = sum(1 for i in template.images if i.image_type == "SKU_PREVIEW")
@@ -86,7 +86,8 @@ def _print_shelf_init(init: ShelfInit) -> None:
                 f"{template.owner_type}) CAROUSEL={carousel} SKU_PREVIEW={sku_preview}"
             )
     else:
-        print("模板: -")
+        # 系统模板为空时,自建模板只能靠 mockup-templates/options 拿(见 cmd templates)
+        print("系统模板: - (该商品没有系统模板,用 templates 命令查自建模板)")
 
     columns = "、".join(init.sku.spec_columns) if init.sku.spec_columns else "-"
     print(f"SKU 规格列: {columns}")
@@ -111,6 +112,49 @@ def _cmd_goods(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_templates(args: argparse.Namespace) -> int:
+    """列出商品可用的套图模板:系统 + 自建。
+
+    平台把两者分开放,shelf/init 只给系统模板;地垫这类商品的系统模板为空,
+    只查一处会以为"账号下没有模板"。
+    """
+    client = _make_client()
+    try:
+        init = client.get_shelf_init(args.goods_id)
+        custom = client.list_custom_templates()
+    except CnError as exc:
+        print(f"查询失败: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    print(f"商品: {init.goods.title} (goodsId={init.goods.goods_id})")
+    print("系统模板:")
+    if init.mockup_templates:
+        for template in init.mockup_templates:
+            carousel = sum(1 for i in template.images if i.image_type == "CAROUSEL")
+            sku_preview = sum(1 for i in template.images if i.image_type == "SKU_PREVIEW")
+            print(
+                f"  - {template.template_name} (templateId={template.template_id}) "
+                f"CAROUSEL={carousel} SKU_PREVIEW={sku_preview}"
+            )
+    else:
+        print("  -")
+    print("自建模板:")
+    if custom:
+        for template in custom:
+            print(
+                f"  - {template.template_name} (templateId={template.template_id}) "
+                f"CAROUSEL={len(template.carousel.slices)} "
+                f"SKU_PREVIEW={len(template.sku_preview.slices) if template.sku_preview else 0}"
+            )
+    else:
+        print("  -")
+    if not init.mockup_templates and not custom:
+        print("两边都为空:先到平台侧建套图模板,本地才发得出去。")
+    return 0
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     patterns = [Path(p) for p in args.pattern]
     reports = ReportStore(db_path())
@@ -129,6 +173,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 DEFAULT_TITLE_PREFIX if args.title_prefix is None else args.title_prefix
             ),
             blocked_words=list(args.blocked_word or []),
+            template_ids=tuple(args.template_id or ()),
         )
     except CnError as exc:
         print(f"上架流程中断: {exc}", file=sys.stderr)
@@ -167,6 +212,7 @@ def _cmd_batch(args: argparse.Namespace) -> int:
                 DEFAULT_TITLE_PREFIX if args.title_prefix is None else args.title_prefix
             ),
             blocked_words=list(args.blocked_word or []),
+            template_ids=tuple(args.template_id or ()),
             on_item=show,
         )
     except CnError as exc:
@@ -317,6 +363,10 @@ def main(argv: list[str] | None = None) -> int:
     goods.add_argument("--preset-id", type=int, default=None)
     goods.set_defaults(func=_cmd_goods)
 
+    templates = sub.add_parser("templates", help="列出商品的系统模板与自建模板(只读)")
+    templates.add_argument("goods_id", type=int)
+    templates.set_defaults(func=_cmd_templates)
+
     run = sub.add_parser("run", help="上传图案、生成标题并提交(停在待发布)")
     run.add_argument("--goods-id", type=int, required=True)
     run.add_argument("--preset-id", type=int, required=True)
@@ -330,6 +380,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     run.add_argument(
         "--blocked-word", action="append", default=None, help="违禁词,可重复"
+    )
+    run.add_argument(
+        "--template-id",
+        type=int,
+        action="append",
+        default=None,
+        help="套图模板 id,可重复;不传则沿用系统模板(地垫必须传自建模板)",
     )
     run.set_defaults(func=_cmd_run)
 
@@ -345,6 +402,13 @@ def main(argv: list[str] | None = None) -> int:
         help=f"标题前缀(默认 {DEFAULT_TITLE_PREFIX};传空串表示不要前缀)",
     )
     batch.add_argument("--blocked-word", action="append", default=None, help="违禁词,可重复")
+    batch.add_argument(
+        "--template-id",
+        type=int,
+        action="append",
+        default=None,
+        help="套图模板 id,可重复;不传则沿用系统模板(地垫必须传自建模板)",
+    )
     batch.set_defaults(func=_cmd_batch)
 
     publish = sub.add_parser("publish", help="对已有任务执行真实发布(需 --confirm-publish)")

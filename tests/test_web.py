@@ -662,6 +662,78 @@ def test_run_uses_saved_config_for_title_and_sku(tmp_path):
         thread.join(timeout=5)
 
 
+def test_run_uses_saved_config_for_templates(tmp_path):
+    """配置里选的自建模板要一路进到提交体:地垫没有系统模板,选了才能发。"""
+    import json as _json
+
+    submitted: dict = {}
+    init_data = _json.loads(_json.dumps(_fixture("shelf_init.response.json")["data"]))
+    init_data["mockupTemplates"] = []
+    init_data["goods"] = {"goodsId": 95, "goodsTitle": "0.8cm 厚 法兰绒 矩形地垫"}
+    custom = _json.loads(
+        (Path(__file__).parent / "fixtures" / "mockup_templates_options.response.json").read_text(
+            encoding="utf-8"
+        )
+    )
+
+    def factory():
+        return _scripted_client(
+            [],
+            shelf_init_data=init_data,
+            custom_templates=custom,
+            on_submit=lambda body: submitted.update(body),
+        )
+
+    reports = ReportStore(tmp_path / "r.db")
+    runner = BatchRunner(reports, factory)
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        runner=runner,
+        static_dir=STATIC_DIR,
+        pattern_dir=tmp_path / "uploads",
+        client_factory=factory,
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        context.settings.save(
+            AppConfig.from_dict(
+                {
+                    "categories": [
+                        {
+                            "key": "地垫",
+                            "goodsId": 95,
+                            "presetId": 1226,
+                            "templateIds": [2070],
+                        }
+                    ]
+                }
+            )
+        )
+        name = httpx.post(
+            f"{base}/api/patterns",
+            params={"filename": "p.png"},
+            content=_tiny_png(tmp_path / "p.png").read_bytes(),
+        ).json()["name"]
+        batch_id = httpx.post(
+            f"{base}/api/runs",
+            json={"goodsId": 95, "presetId": 1226, "baseTitle": "地垫", "patterns": [name]},
+        ).json()["batchId"]
+        detail = _poll_batch(base, batch_id)
+
+        assert detail["items"][0]["phase"] in (PHASE_WAIT_PUBLISH, PHASE_SUCCESS)
+        assert [t["templateId"] for t in submitted["mockupTemplates"]] == [2070]
+        assert submitted["mockupTemplates"][0]["templateKey"] == "merchant-template-2070"
+    finally:
+        runner.shutdown()
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
 def test_missing_token_is_401_not_dead_connection(tmp_path):
     """没登录时 _make_client 抛 SystemExit;处理线程必须回一条 JSON,而不是空响应。"""
     def no_login():
@@ -797,3 +869,102 @@ def test_runner_marks_batch_failed_when_login_missing(tmp_path):
     finally:
         runner2.shutdown(timeout=30)
     assert reports.get_batch(ok_id)["status"] == "DONE"
+
+
+# ---- 配置页:套图模板选择 ----
+
+# 自建模板的切片靠 previewObjectKey 定位,空的会被解析器跳过
+_CUSTOM_OPTIONS = [
+    {
+        "templateId": 2070,
+        "templateName": "矩形地垫2",
+        "previewObjectKey": "v2/carousel-1.png",
+        "previewUrl": "https://cdn/carousel-1.png",
+        "carousel": {
+            "psdFileId": 3071,
+            "slices": [
+                {"sliceIndex": i, "sliceName": f"主图{i}", "previewObjectKey": f"v2/c{i}.png"}
+                for i in (1, 2)
+            ],
+        },
+        "skuPreview": {
+            "psdFileId": 3072,
+            "slices": [{"sliceIndex": 1, "sliceName": "SKU", "previewObjectKey": "v2/s1.png"}],
+        },
+    }
+]
+
+
+def _get_templates(tmp_path, *, init_data: dict, custom: list) -> dict:
+    context = ServerContext(
+        reports=ReportStore(tmp_path / "r.db"),
+        settings=SettingsStore(tmp_path / "s.db"),
+        static_dir=STATIC_DIR,
+        client_factory=lambda: _scripted_client(
+            [], shelf_init_data=init_data, custom_templates=custom
+        ),
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        return httpx.get(f"{base}/api/goods/{init_data['goods']['goodsId']}/templates").json()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_goods_templates_lists_custom_when_no_system(tmp_path):
+    """地垫一个系统模板都没有,配置页必须能从自建模板里选。"""
+    init_data = _scripted_client_init()
+    init_data["mockupTemplates"] = []
+    init_data["goods"] = {"goodsId": 95, "goodsTitle": "0.8cm 厚 法兰绒 矩形地垫"}
+
+    body = _get_templates(tmp_path, init_data=init_data, custom=_CUSTOM_OPTIONS)
+
+    assert body["goodsId"] == 95
+    assert body["hasSystemTemplates"] is False
+    assert len(body["templates"]) == 1
+    template = body["templates"][0]
+    assert template["templateId"] == 2070
+    assert template["source"] == "CUSTOM"
+    assert template["ownerType"] == "MERCHANT"
+    assert template["carouselCount"] == 2
+    assert template["skuPreviewCount"] == 1
+
+
+def test_goods_templates_lists_system_before_custom(tmp_path):
+    """化妆包有系统模板;合并时系统在前,前端提示「不勾 = 沿用系统」才说得通。"""
+    init_data = _scripted_client_init()
+
+    body = _get_templates(tmp_path, init_data=init_data, custom=_CUSTOM_OPTIONS)
+
+    assert body["hasSystemTemplates"] is True
+    assert [t["source"] for t in body["templates"]] == ["SYSTEM", "CUSTOM"]
+    system = body["templates"][0]
+    assert system["templateId"] == 2000
+    assert system["ownerType"] == "ADMIN"
+    assert system["carouselCount"] == 8
+    assert system["skuPreviewCount"] == 1
+
+
+def test_goods_templates_empty_when_platform_has_none(tmp_path):
+    """两边都空时不能只回一个空列表:hasSystemTemplates 让前端提示去平台建模板。"""
+    init_data = _scripted_client_init()
+    init_data["mockupTemplates"] = []
+
+    body = _get_templates(tmp_path, init_data=init_data, custom=[])
+
+    assert body["templates"] == []
+    assert body["hasSystemTemplates"] is False
+
+
+def test_frontend_asks_server_for_templates():
+    """配置页要有模板勾选:只读 SKU 不够,没有模板一样发不出去。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "/templates" in source
+    assert "templateIds" in source
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "template-list" in html or "templates" in html

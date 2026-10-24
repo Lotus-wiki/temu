@@ -29,11 +29,17 @@ def _scripted_client(
     publish_done: bool = False,
     on_title=None,
     fail_second_title: bool = False,
+    shelf_init_data: dict | None = None,
+    custom_templates: list | None = None,
+    on_submit=None,
 ):
     """按路径分派,返回夹具里那份真实形状的响应。
 
     on_title:收到标题请求体时回调(用于断言前缀/违禁词确实发出去了)。
     fail_second_title:第二次及以后的标题请求返回 success=False(串行失败隔离用)。
+    shelf_init_data:替换 shelf/init 的 data(地垫没有系统模板,需要空列表)。
+    custom_templates:自建模板选项接口返回的数组(没有就返回空)。
+    on_submit:收到提交体时回调,用于断言模板确实进了请求。
     """
     title_data = _json("title_generate.response.json")
     if bad_title:
@@ -137,12 +143,18 @@ def _scripted_client(
                 ]
             return httpx.Response(200, json={"code": 0, "data": {"rows": rows}})
         if path.endswith("/merchant/selection/shelf/init"):
+            if shelf_init_data is not None:
+                return httpx.Response(200, json={"code": 0, "data": shelf_init_data})
             return httpx.Response(200, json=shelf_init)
+        if path.endswith("/merchant/mockup-templates/options"):
+            return httpx.Response(200, json={"code": 0, "data": custom_templates or []})
         if path.endswith("/merchant/selection/shelf/preset/detail"):
             return httpx.Response(200, json=preset_detail)
-        if path.endswith("/goods/96/detail"):
+        if path.endswith("/detail") and "/goods/" in path:
             return httpx.Response(200, json=goods_detail)
         if path.endswith("/merchant/selection/shelf/task/submit"):
+            if on_submit is not None:
+                on_submit(json.loads(request.content))
             return httpx.Response(200, json=_json("submit.response.json"))
         if path.endswith("/merchant/task/publish-start"):
             calls.append("publish-start")
@@ -466,3 +478,118 @@ def test_cli_status_prints_job(tmp_path, monkeypatch, capsys):
     rc = cli.main(["status", "--job-id", str(job_id)])
     out = capsys.readouterr().out
     assert rc == 0 and "20562" in out
+
+
+# ---- 自建套图模板:地垫在 shelf/init 里没有模板 ----
+
+def _init_without_templates() -> dict:
+    """地垫的真实形状:mockupTemplates 是空数组。"""
+    data = json.loads(json.dumps(_json("shelf_init.response.json")["data"]))
+    data["mockupTemplates"] = []
+    data["goods"] = {"goodsId": 95, "goodsTitle": "0.8cm 厚 法兰绒 矩形地垫"}
+    return data
+
+
+def _custom_options_payload() -> list:
+    return json.loads(
+        (FIXTURES / "mockup_templates_options.response.json").read_text(encoding="utf-8")
+    )
+
+
+def test_run_one_submits_custom_template_when_no_system_template(tmp_path):
+    """这是用户报的那条错:地垫没有系统模板,提交时会被"没有选模板"拦下。"""
+    submitted: dict = {}
+    calls: list[str] = []
+    client = _scripted_client(
+        calls,
+        shelf_init_data=_init_without_templates(),
+        custom_templates=_custom_options_payload(),
+        on_submit=lambda body: submitted.update(body),
+    )
+
+    result = run_one(
+        client,
+        ReportStore(tmp_path / "r.db"),
+        goods_id=95,
+        preset_id=1226,
+        pattern_paths=[_tiny_png(tmp_path / "p.png")],
+        base_title="地垫",
+        template_ids=(2070,),
+    )
+
+    assert result.publish_ready is True
+    templates = submitted["mockupTemplates"]
+    assert [t["templateId"] for t in templates] == [2070]
+    assert templates[0]["templateKey"] == "merchant-template-2070"
+    assert len(templates[0]["images"]) == 13  # 9 轮播 + 4 SKU 预览
+    assert len(submitted["carouselOrders"]) == 9
+    assert any("mockup-templates/options" in call for call in calls)
+
+
+def test_run_one_explains_missing_template_instead_of_submitting(tmp_path):
+    """没配模板时本地就拦下,并说清账号下有哪些自建模板可用。"""
+    calls: list[str] = []
+    with pytest.raises(CnError) as exc:
+        run_one(
+            _scripted_client(
+                calls,
+                shelf_init_data=_init_without_templates(),
+                custom_templates=_custom_options_payload(),
+            ),
+            ReportStore(tmp_path / "r.db"),
+            goods_id=95,
+            preset_id=1226,
+            pattern_paths=[_tiny_png(tmp_path / "p.png")],
+            base_title="地垫",
+        )
+    message = str(exc.value)
+    assert "没有选模板" in message
+    assert "2070" in message and "矩形地垫2" in message
+    assert not any("task/submit" in call for call in calls)
+
+
+def test_cli_run_passes_template_id(tmp_path, monkeypatch):
+    """--template-id 是地垫唯一的出路:必须真的传进 run_one。"""
+    submitted: dict = {}
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        cli,
+        "_make_client",
+        lambda: _scripted_client(
+            [],
+            shelf_init_data=_init_without_templates(),
+            custom_templates=_custom_options_payload(),
+            on_submit=lambda body: submitted.update(body),
+        ),
+    )
+    rc = cli.main(
+        [
+            "run",
+            "--goods-id",
+            "95",
+            "--preset-id",
+            "1226",
+            "--pattern",
+            str(_tiny_png(tmp_path / "p.png")),
+            "--base-title",
+            "地垫",
+            "--template-id",
+            "2070",
+        ]
+    )
+    assert rc == 0
+    assert [t["templateId"] for t in submitted["mockupTemplates"]] == [2070]
+
+
+def test_run_one_skips_template_lookup_when_system_templates_exist(tmp_path):
+    """有系统模板时不额外打模板接口,省一次请求。"""
+    calls: list[str] = []
+    run_one(
+        _scripted_client(calls),
+        ReportStore(tmp_path / "r.db"),
+        goods_id=96,
+        preset_id=1208,
+        pattern_paths=[_tiny_png(tmp_path / "p.png")],
+        base_title="化妆包",
+    )
+    assert not any("mockup-templates/options" in call for call in calls)

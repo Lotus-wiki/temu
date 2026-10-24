@@ -145,6 +145,8 @@ class TemplateImageRef:
     goods_sku_id: int | None = None
     goods_sku_spec_id: int | None = None
     goods_sku_spec_value_id: int | None = None
+    # 只有自建模板带;系统模板为 None,序列化时不出现这个键
+    biz_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,95 @@ class MockupTemplateRef:
     source_template_id: int | None = None
     preview_object_key: str = ""
     sort_no: int = 0
+    preview_url: str = ""
+    # 自建模板的 templateKey 是 merchant-template-{id},不是 template-{id}
+    template_key_override: str | None = None
+
+
+@dataclass(frozen=True)
+class CustomTemplateSlice:
+    """自建模板的一个切片。真正参与渲染的是 preview 资产 + 切片 JSON,这里只需引用。"""
+
+    slice_index: int
+    slice_name: str
+    preview_object_key: str
+    preview_url: str = ""
+    need_mockup: bool = True
+
+
+@dataclass(frozen=True)
+class CustomTemplatePart:
+    """一个 PSD 解析出的若干切片;carousel 与 skuPreview 各是一份。"""
+
+    psd_file_id: int | None = None
+    slices: list[CustomTemplateSlice] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class CustomTemplateRef:
+    """账号自建套图模板(GET /merchant/mockup-templates/options)。
+
+    平台把系统模板放在 shelf/init、自建模板放在这里,**两者要合并才是完整可选集**。
+    """
+
+    template_id: int
+    template_name: str
+    preview_object_key: str = ""
+    preview_url: str = ""
+    carousel: CustomTemplatePart = field(default_factory=CustomTemplatePart)
+    sku_preview: CustomTemplatePart | None = None
+
+    @property
+    def image_count(self) -> int:
+        return len(self.carousel.slices) + len(self.sku_preview.slices if self.sku_preview else [])
+
+
+def _parse_custom_part(data: object) -> CustomTemplatePart | None:
+    if not isinstance(data, dict):
+        return None
+    slices = []
+    for item in data.get("slices") or []:
+        if not isinstance(item, dict):
+            continue
+        object_key = str(item.get("previewObjectKey") or "")
+        # 没有资产引用的切片渲染不了,提交上去只会变成空图
+        if not object_key:
+            continue
+        slices.append(
+            CustomTemplateSlice(
+                slice_index=_to_int(item.get("sliceIndex")) or 0,
+                slice_name=str(item.get("sliceName") or ""),
+                preview_object_key=object_key,
+                preview_url=str(item.get("previewUrl") or ""),
+                need_mockup=item.get("needMockup") is not False,
+            )
+        )
+    return CustomTemplatePart(psd_file_id=_to_int(data.get("psdFileId")), slices=slices)
+
+
+def parse_custom_templates(data: object) -> list[CustomTemplateRef]:
+    """解析模板选项列表。接口直接返回数组,没有信封。"""
+    if not isinstance(data, list):
+        return []
+    out: list[CustomTemplateRef] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        template_id = _to_int(item.get("templateId"))
+        if template_id is None or template_id <= 0:
+            continue
+        carousel = _parse_custom_part(item.get("carousel")) or CustomTemplatePart()
+        out.append(
+            CustomTemplateRef(
+                template_id=template_id,
+                template_name=str(item.get("templateName") or ""),
+                preview_object_key=str(item.get("previewObjectKey") or ""),
+                preview_url=str(item.get("previewUrl") or ""),
+                carousel=carousel,
+                sku_preview=_parse_custom_part(item.get("skuPreview")),
+            )
+        )
+    return out
 
 
 @dataclass(frozen=True)
@@ -458,6 +549,22 @@ class GoodsDetail:
     upload_materials: list = field(default_factory=list)
     size_charts: list = field(default_factory=list)
     size_chart_groups: list = field(default_factory=list)
+    # 自建模板的 SKU_PREVIEW 切片要求一个具体 skuKey:前端固定取第一个 SKU
+    first_sku_key: str = "DEFAULT_SKU"
+
+
+def _first_sku_key(data: dict) -> str:
+    """镜像前端 mo():只看第一个 SKU,取不到编码退回 SKU_{id},再不行 DEFAULT_SKU。"""
+    for item in _as_list(data.get("skus")):
+        if not isinstance(item, dict):
+            continue
+        for field_name in ("extCode", "factorySkuCode"):
+            value = item.get(field_name)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        sku_id = _to_int(item.get("id"))
+        return f"SKU_{sku_id}" if sku_id is not None else "DEFAULT_SKU"
+    return "DEFAULT_SKU"
 
 
 def _as_list(value: object) -> list:
@@ -566,6 +673,7 @@ def parse_goods_detail(data: dict) -> GoodsDetail:
         upload_materials=_as_list(data.get("uploadMaterials")),
         size_charts=_as_list(data.get("sizeCharts")),
         size_chart_groups=_as_list(data.get("sizeChartGroups")),
+        first_sku_key=_first_sku_key(data),
     )
 
 

@@ -7,7 +7,12 @@ from pathlib import Path
 
 from temu_pod.cn_client import CnClient, CnError
 from temu_pod.gallery import upload_patterns
-from temu_pod.payload import build_submit_payload, check_sku_subset, validate_payload
+from temu_pod.payload import (
+    build_submit_payload,
+    check_sku_subset,
+    check_template_selection,
+    validate_payload,
+)
 from temu_pod.reports import ReportStore
 from temu_pod.tasks import (
     PHASE_FAILED,
@@ -45,6 +50,7 @@ def run_one(
     title_suffix: str = "",
     blocked_words: list[str] | None = None,
     sku_ids: tuple[int, ...] | None = None,
+    template_ids: tuple[int, ...] | None = None,
     batch_id: int | None = None,
 ) -> RunResult:
     """跑到"待发布"为止。绝不调用 publish_start —— 那是人的决定。"""
@@ -87,6 +93,14 @@ def run_one(
         if subset_problems:
             raise CnError(0, "SKU 选择有误:" + "；".join(subset_problems))
 
+        # 指定了模板就必须能核对到;没系统模板时也要拉一次——报"没有选模板"时
+        # 得把账号下有哪些自建模板一起说清楚,不然用户只能干瞪眼
+        need_custom = bool(template_ids) or not init.mockup_templates
+        custom_templates = client.list_custom_templates() if need_custom else []
+        template_problems = check_template_selection(init, custom_templates, template_ids)
+        if template_problems:
+            raise CnError(0, "模板选择有误:" + "；".join(template_problems))
+
         payload = build_submit_payload(
             init=init,
             preset=preset,
@@ -96,6 +110,8 @@ def run_one(
             public_base_url=init.pattern_image_public_base_url,
             store_ids=store_ids,
             sku_ids=sku_ids,
+            template_ids=template_ids,
+            custom_templates=custom_templates,
         )
         payload_problems = validate_payload(payload)
         if payload_problems:

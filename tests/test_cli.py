@@ -136,3 +136,50 @@ def test_login_with_missing_file_returns_1(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
     assert cli.main(["login", "--token-json", str(tmp_path / "nope.json")]) == 1
     assert "读取 token 文件失败" in capsys.readouterr().err
+
+
+def test_templates_lists_system_and_custom(tmp_path, monkeypatch, capsys):
+    """地垫系统模板为空时,必须把自建模板也列出来,否则用户不知道该填哪个 id。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    from temu_pod.models import Goods, ShelfInit, SkuConfig
+
+    fake = ShelfInit(
+        goods=Goods(95, "矩形地垫", 300, "地垫"),
+        stores=[],
+        category=None,
+        mockup_templates=[],
+        sku=SkuConfig([], [], []),
+    )
+    from temu_pod.models import CustomTemplatePart, CustomTemplateRef, CustomTemplateSlice
+
+    custom = [
+        CustomTemplateRef(
+            template_id=2070,
+            template_name="矩形地垫2",
+            carousel=CustomTemplatePart(
+                psd_file_id=3071,
+                slices=[CustomTemplateSlice(i, f"c{i}", f"k{i}") for i in (1, 2)],
+            ),
+            sku_preview=CustomTemplatePart(
+                psd_file_id=3072, slices=[CustomTemplateSlice(1, "s1", "k/s1")]
+            ),
+        )
+    ]
+    monkeypatch.setattr(
+        cli,
+        "_make_client",
+        lambda: type(
+            "C",
+            (),
+            {
+                "get_shelf_init": lambda self, gid: fake,
+                "list_custom_templates": lambda self, name=None: custom,
+                "close": lambda self: None,
+            },
+        )(),
+    )
+    assert cli.main(["templates", "95"]) == 0
+    out = capsys.readouterr().out
+    assert "系统模板" in out and "自建模板" in out
+    assert "2070" in out and "矩形地垫2" in out
+    assert "CAROUSEL=2" in out and "SKU_PREVIEW=1" in out

@@ -23,6 +23,7 @@ from temu_pod.models import (
 from temu_pod.payload import (
     build_attributes,
     build_carousel_orders,
+    build_custom_mockup_template,
     build_mockup_templates,
     build_pattern_assign_mode,
     build_sku_specs,
@@ -367,3 +368,172 @@ def test_validate_payload_rejects_missing_material_image():
     payload = _build_golden_payload()
     payload["uploadMaterials"]["materialImgUrl"] = ""
     assert any("素材图" in p for p in validate_payload(payload))
+
+
+# ---- 自建套图模板(shelf/init 里没有,必须单独拉) ----
+
+from temu_pod.models import parse_custom_templates
+from temu_pod.payload import custom_template_key
+
+
+def _custom_options():
+    return parse_custom_templates(_fixture("mockup_templates_options.response.json"))
+
+
+def _custom_template(template_id: int):
+    return next(t for t in _custom_options() if t.template_id == template_id)
+
+
+def test_custom_template_options_are_parsed_from_the_real_sample():
+    """地垫的模板只存在于 options 接口里;解析丢掉它,提交就永远缺模板。"""
+    templates = _custom_options()
+    assert [t.template_id for t in templates] == [2070, 2040, 1427]
+    first = templates[0]
+    assert first.template_name == "矩形地垫2"
+    assert len(first.carousel.slices) == 9
+    assert first.sku_preview is not None and len(first.sku_preview.slices) == 4
+    assert first.carousel.psd_file_id == 3071
+
+
+def test_custom_template_without_sku_preview_is_tolerated():
+    """化妆包模板没有 SKU 预览 PSD;缺这一段不影响它可用。"""
+    bag = _custom_template(1427)
+    assert bag.sku_preview is None
+    assert len(bag.carousel.slices) == 6
+
+
+def test_custom_template_becomes_submittable_template(monkeypatch):
+    template = _custom_template(2070)
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    built = build_custom_mockup_template(template, goods)
+
+    assert built["templateId"] == 2070
+    assert built["templateKey"] == custom_template_key(2070) == "merchant-template-2070"
+    assert built["ownerType"] == "MERCHANT"
+    assert built["sourceTemplateId"] == 2070
+    assert built["previewUrl"] == template.preview_url
+
+    carousel = [i for i in built["images"] if i["imageType"] == "CAROUSEL"]
+    assert len(carousel) == 9
+    assert [i["sortNo"] for i in carousel] == list(range(1, 10))
+    assert all(i["imageSource"] == "CUSTOM_TEMPLATE" for i in carousel)
+    assert all(i["needMockup"] is True for i in carousel)
+    assert all(i["psdFileId"] == 3071 for i in carousel)
+    # 轮播切片的 skuKey 必须是 None,写错会把轮播图挂到某个 SKU 上
+    assert all(i["skuKey"] is None for i in carousel)
+
+
+def test_custom_template_sku_preview_uses_goods_first_sku_key():
+    """前端 mo() 固定用 goods detail 第一个 SKU 的编码做 skuKey。"""
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    built = build_custom_mockup_template(_custom_template(2070), goods)
+    previews = [i for i in built["images"] if i["imageType"] == "SKU_PREVIEW"]
+    assert len(previews) == 4
+    assert all(i["skuKey"] == "SKU_350" for i in previews)
+    assert all(i["psdFileId"] == 3072 for i in previews)
+
+
+def test_custom_template_matches_the_frontend_shape():
+    """键集合和键序都与系统模板一致;多出的 bizType 只出现在自建模板上。"""
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    built = build_custom_mockup_template(_custom_template(2070), goods)
+    assert list(built) == [
+        "templateId", "templateKey", "templateName", "ownerType", "sourceTemplateId",
+        "previewObjectKey", "previewUrl", "images",
+    ]
+    image = built["images"][0]
+    assert list(image) == [
+        "templateId", "templateKey", "imageType", "imageSource", "psdFileId",
+        "sliceIndex", "sourceObjectKey", "previewUrl", "needMockup", "sortNo",
+        "skuKey", "goodsSkuId", "goodsSkuSpecId", "goodsSkuSpecValueId",
+        "specName", "specValue", "bizType", "sceneCode",
+    ]
+    assert image["bizType"] == "MOCKUP_TEMPLATE"
+    assert image["sceneCode"] == "MOCKUP_TEMPLATE_PREVIEW"
+
+
+def test_system_template_images_have_no_biz_type_key():
+    """系统模板的 17 键不能因为加了自建模板就多出 bizType。"""
+    init = parse_shelf_init(_fixture("shelf_init.response.json")["data"])
+    image = build_mockup_templates(init)[0]["images"][0]
+    assert "bizType" not in image
+
+
+def test_submit_payload_uses_custom_template_when_given():
+    """没有系统模板的品类,提交体必须带上自建模板,否则平台报"没有选模板"。"""
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    preset = parse_preset_detail(_fixture("preset_detail.response.json")["data"])
+
+    payload = build_submit_payload(
+        init=ShelfInit(goods=Goods(goods_id=95, title="x")),
+        preset=preset,
+        goods=goods,
+        pattern_images=[GalleryImage(1, "TJ1", "k.png", "p.png")],
+        titles=[TitleRow("TJ1", "标题", "", success=True)],
+        public_base_url="https://cdn.example",
+        template_ids=(2070,),
+        custom_templates=_custom_options(),
+    )
+    assert [t["templateId"] for t in payload["mockupTemplates"]] == [2070]
+    assert payload["mockupTemplates"][0]["templateKey"] == "merchant-template-2070"
+    # 轮播顺序必须和模板里的轮播图逐字段一致(提交时平台按这个顺序出图)
+    carousel = [i for i in payload["carouselOrders"] if i["imageType"] == "CAROUSEL"]
+    assert len(carousel) == 9
+    assert carousel == [
+        i for i in payload["mockupTemplates"][0]["images"] if i["imageType"] == "CAROUSEL"
+    ]
+    assert validate_payload(payload) == []
+
+
+def test_no_template_error_lists_available_custom_templates():
+    """撞到"没有选模板"时,报错必须告诉用户该填哪个模板 id。"""
+    from temu_pod.payload import check_template_selection
+
+    problems = check_template_selection(
+        ShelfInit(goods=Goods(goods_id=95, title="x")), _custom_options(), None
+    )
+    assert len(problems) == 1
+    assert "没有选模板" in problems[0]
+    assert "2070" in problems[0] and "矩形地垫2" in problems[0]
+    assert "templateIds" in problems[0]
+
+
+def test_system_templates_need_no_selection():
+    from temu_pod.payload import check_template_selection
+
+    init = parse_shelf_init(_fixture("shelf_init.response.json")["data"])
+    assert check_template_selection(init, [], None) == []
+
+
+def test_unknown_template_id_is_rejected_before_submit():
+    from temu_pod.payload import check_template_selection
+
+    init = ShelfInit(goods=Goods(goods_id=95, title="x"))
+    problems = check_template_selection(init, _custom_options(), (9999,))
+    assert problems and "9999" in problems[0]
+
+
+def test_selected_system_and_custom_templates_are_merged():
+    """同一个品类也可能既有系统模板又想用自建模板,顺序 = 系统在前、自建在后。"""
+    from temu_pod.payload import build_selected_templates
+
+    init = parse_shelf_init(_fixture("shelf_init.response.json")["data"])
+    goods = parse_goods_detail(_fixture("goods_detail.response.json")["data"])
+    merged = build_selected_templates(init, _custom_options(), goods, (2000, 2070))
+    assert [t["templateId"] for t in merged] == [2000, 2070]
+    assert merged[0]["templateKey"] == "template-2000"
+    assert merged[1]["templateKey"] == "merchant-template-2070"
+
+
+def test_template_selection_keeps_system_only_when_ids_are_empty():
+    """没配 templateIds 时行为不变:仍然只用系统模板。"""
+    from temu_pod.payload import build_selected_templates
+
+    init = parse_shelf_init(_fixture("shelf_init.response.json")["data"])
+    goods = parse_goods_detail(_fixture("goods_detail.response.json")["data"])
+    kept = build_selected_templates(init, _custom_options(), goods, None)
+    assert [t["templateId"] for t in kept] == [2000]

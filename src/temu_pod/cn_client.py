@@ -9,6 +9,7 @@ import httpx
 
 from temu_pod.config import API_BASE_URL
 from temu_pod.models import (
+    CustomTemplateRef,
     GalleryImage,
     GoodsDetail,
     PresetDetail,
@@ -20,6 +21,7 @@ from temu_pod.models import (
     Tokens,
     UploadToken,
     parse_confirm_result,
+    parse_custom_templates,
     parse_expiry,
     parse_goods_detail,
     parse_preset_detail,
@@ -235,6 +237,12 @@ class CnClient:
     def get_goods_detail(self, goods_id: int) -> GoodsDetail:
         data = self.request("GET", f"/goods/{goods_id}/detail")
         return parse_goods_detail(data or {})
+
+    def list_custom_templates(self, template_name: str | None = None) -> list[CustomTemplateRef]:
+        """账号自建套图模板。shelf/init 只给系统模板,**这里才是自建模板的唯一来源**。"""
+        params = {"templateName": template_name} if template_name else None
+        data = self.request("GET", "/merchant/mockup-templates/options", params=params)
+        return parse_custom_templates(data)
 
     # ---- 图库上传(三段式) ----
 
