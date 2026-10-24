@@ -197,3 +197,64 @@ def test_wait_for_publish_returns_items_on_success():
     task, items = wait_for_publish(make_client(handler), 20562, timeout_s=5, interval_s=0.01)
     assert derive_phase(task) == PHASE_SUCCESS
     assert len(items) == 2
+
+
+def test_poll_survives_a_transient_network_error():
+    """轮询期间一次连接重置不该让整次发布白等:继续轮询,直到拿到终态。"""
+    responses = iter(
+        [
+            httpx.ConnectError("reset", request=httpx.Request("GET", "http://x")),
+            [_task_record_json(total=2, mockup=2, publish_ok=2, listing="SUCCESS")],
+        ]
+    )
+
+    def handler(request):
+        if "publish-items" in request.url.path:
+            return httpx.Response(200, json=_fixture("publish_items.response.json"))
+        item = next(responses)
+        if isinstance(item, Exception):
+            raise item
+        return httpx.Response(200, json={"code": 0, "data": {"tabs": [], "page": {"records": item}}})
+
+    task = wait_for_publish(make_client(handler), 20562, timeout_s=5, interval_s=0.01)[0]
+    assert derive_phase(task) == PHASE_SUCCESS
+
+
+def test_poll_gives_up_after_consecutive_network_errors():
+    """网一直断就别干等 30 分钟:连续失败到上限立刻收手,由调用方去核对。"""
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        raise httpx.ConnectError("reset", request=request)
+
+    with pytest.raises(CnError) as exc:
+        wait_for_mockup(make_client(handler), 20562, timeout_s=1800, interval_s=0.01)
+    assert "网络" in str(exc.value)
+    assert "停止等待" in str(exc.value)
+    assert calls["n"] == 6  # 不是死等 1800 秒
+
+
+def test_poll_resets_error_counter_after_a_successful_poll():
+    """中间成功过一次就说明网是通的,计数要清零,别被零星抖动拖垮。"""
+    responses = iter(
+        [
+            httpx.ConnectError("reset", request=httpx.Request("GET", "http://x")),
+            [_task_record_json(total=2, mockup=1)],
+            httpx.ConnectError("reset", request=httpx.Request("GET", "http://x")),
+            [_task_record_json(total=2, mockup=1)],
+            httpx.ConnectError("reset", request=httpx.Request("GET", "http://x")),
+            [_task_record_json(total=2, mockup=2, publish_ok=2, listing="SUCCESS")],
+        ]
+    )
+
+    def handler(request):
+        if "publish-items" in request.url.path:
+            return httpx.Response(200, json=_fixture("publish_items.response.json"))
+        item = next(responses)
+        if isinstance(item, Exception):
+            raise item
+        return httpx.Response(200, json={"code": 0, "data": {"tabs": [], "page": {"records": item}}})
+
+    task = wait_for_publish(make_client(handler), 20562, timeout_s=10, interval_s=0.01)[0]
+    assert derive_phase(task) == PHASE_SUCCESS

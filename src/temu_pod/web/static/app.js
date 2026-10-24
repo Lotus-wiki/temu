@@ -235,6 +235,12 @@ function renderItem(item) {
     button.type = "button";
     button.addEventListener("click", () => publishJob(item, button));
     head.append(button);
+
+    // 上次发布可能发出去了但没等到结果:留一个只读的核对入口,避免用户盲目重发
+    const check = el("button", "", "核对");
+    check.type = "button";
+    check.addEventListener("click", () => syncJob(item, check));
+    head.append(" ", check);
   }
   row.append(head);
 
@@ -246,6 +252,25 @@ function renderItem(item) {
   if (item.error) meta.push(`错误=${item.error}`);
   row.append(el("div", "item-meta", meta.join(" · ")));
   return row;
+}
+
+async function syncJob(item, button) {
+  // 只读平台、写本地状态;绝不发布。发布结果不明时先点这个。
+  button.disabled = true;
+  setStatus(`正在核对 task ${item.taskId} 的平台状态…`);
+  try {
+    const result = await api(`/api/jobs/${item.jobId}/sync`, { method: "POST" });
+    const job = result.job;
+    setStatus(
+      `job ${item.jobId} 平台状态:${phaseText(job.phase)}` +
+        (job.spu_list ? ` · SPU ${job.spu_list}` : ""),
+      "ok"
+    );
+    pollRun();
+  } catch (err) {
+    setStatus(`核对失败:${err.message}`, "error");
+    button.disabled = false;
+  }
 }
 
 async function publishJob(item, button) {
@@ -267,8 +292,13 @@ async function publishJob(item, button) {
     setStatus(`job ${item.jobId} 发布结果:${phaseText(result.job.phase)}`, "ok");
     pollRun();
   } catch (err) {
-    setStatus(`发布失败:${err.message}`, "error");
-    button.disabled = false;
+    // 结果未知时按钮保持禁用:让用户先用「核对」确认,而不是再点一次发布
+    const uncertain = err.message.includes("结果未知");
+    setStatus(
+      uncertain ? `${err.message}(按钮已锁,先点「核对」)` : `发布失败:${err.message}`,
+      "error"
+    );
+    if (!uncertain) button.disabled = false;
   }
 }
 

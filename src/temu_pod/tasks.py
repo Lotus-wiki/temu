@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from temu_pod.cn_client import CnClient, CnError
+from temu_pod.cn_client import CnClient, CnError, NetworkError
 from temu_pod.models import PublishItem, TaskRecord
 
 PHASE_MOCKUP = "MOCKUP"
@@ -50,6 +50,10 @@ def derive_phase(task: TaskRecord) -> str:
     return PHASE_MOCKUP
 
 
+# 连续这么多次网络错误就放弃等待。单次抖动继续轮询,但网一直断着就别干等 30 分钟。
+MAX_CONSECUTIVE_NETWORK_ERRORS = 6
+
+
 def _poll(
     client: CnClient,
     task_id: int,
@@ -60,8 +64,23 @@ def _poll(
 ) -> TaskRecord:
     deadline = time.monotonic() + timeout_s
     last: TaskRecord | None = None
+    network_errors = 0
+    last_network_error: str | None = None
     while True:
-        records = client.get_task_page(task_id=task_id)
+        try:
+            records = client.get_task_page(task_id=task_id)
+        except NetworkError as exc:
+            # 单次抖动不该让整次等待白费;连续断开太多次则立刻收手,让调用方去核对
+            network_errors += 1
+            last_network_error = str(exc)
+            if network_errors >= MAX_CONSECUTIVE_NETWORK_ERRORS:
+                raise NetworkError(
+                    f"连续 {network_errors} 次查询任务 {task_id} 失败,已停止等待:{last_network_error}"
+                ) from exc
+            records = []
+        else:
+            network_errors = 0
+            last_network_error = None
         if records:
             last = records[0]
             if derive_phase(last) in stop_phases:

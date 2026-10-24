@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from temu_pod.cn_client import CnClient, CnError
+from temu_pod.cn_client import CnClient, CnError, NetworkError
 from temu_pod.gallery import upload_patterns
 from temu_pod.payload import (
     build_submit_payload,
@@ -35,6 +35,22 @@ class RunResult:
     task_id: int
     publish_ready: bool
     error: str | None = None
+
+
+class PublishUncertain(CnError):
+    """发布请求已经发出,但没拿到最终结果。
+
+    这不是"发布失败":平台很可能已经在处理甚至已经上架。**绝不能自动重发**,
+    正确做法是稍后 `sync` 一次,按平台真实状态补本地记录。
+    """
+
+    def __init__(self, task_id: int, reason: str) -> None:
+        super().__init__(
+            0,
+            f"task {task_id} 的发布结果未知({reason})。请求已经发出,平台可能已上架;"
+            f"不要重复发布,稍后用 `temu-pod sync --job-id <id>` 或网页「核对」按钮确认",
+        )
+        self.task_id = task_id
 
 
 def run_one(
@@ -145,13 +161,58 @@ def publish_and_wait(
     job_id: int,
     task_id: int,
     timeout_s: float = 1800,
+    interval_s: float = 5.0,
 ) -> tuple:
-    """真实发布。调用方必须已经拿到用户确认——这个函数不做二次把关。"""
-    reports.add_event(job_id, "publish", f"task={task_id}")
-    client.publish_start(task_id=task_id, confirm_publish=True)
+    """真实发布。调用方必须已经拿到用户确认——这个函数不做二次把关。
 
-    task, items = wait_for_publish(client, task_id, timeout_s=timeout_s)
+    分三种结局:
+    - 拿到终态:落库,正常返回;
+    - 平台明确拒绝(业务错误):抛出,本地没变;
+    - 请求已发出但结果未知(断网/轮询超时):抛 PublishUncertain,**绝不重发**。
+    """
+    reports.add_event(job_id, "publish", f"task={task_id}")
+    try:
+        client.publish_start(task_id=task_id, confirm_publish=True)
+    except NetworkError as exc:
+        # 连发布请求本身都可能已经到服务端了,不能当"没发"
+        reports.add_event(job_id, "publish-unknown", str(exc))
+        raise PublishUncertain(task_id, str(exc)) from exc
+
+    try:
+        task, items = wait_for_publish(
+            client, task_id, timeout_s=timeout_s, interval_s=interval_s
+        )
+    except CnError as exc:
+        reports.add_event(job_id, "publish-unknown", str(exc))
+        raise PublishUncertain(task_id, str(exc)) from exc
+
     spu_list = [item.spu for item in items if item.spu]
     reports.record(job_id, phase=derive_phase(task), spu_list=spu_list)
     reports.add_event(job_id, "publish-done", f"spu={len(spu_list)} 个")
     return task, items
+
+
+def sync_job(client: CnClient, reports: ReportStore, *, job_id: int) -> dict:
+    """按平台真实状态校正本地 job(只读平台 + 写本地,不会发任何发布请求)。
+
+    典型用途:发布请求发出后本地没等到结果,回来核对到底上架没有。
+    """
+    job = reports.get_job(job_id)
+    if job is None:
+        raise CnError(0, f"找不到 job {job_id}")
+    task_id = job.get("task_id")
+    if not task_id:
+        raise CnError(0, f"job {job_id} 还没有 taskId,没有可核对的状态")
+
+    records = client.get_task_page(task_id=int(task_id))
+    if not records:
+        raise CnError(0, f"平台上找不到任务 {task_id},无法核对")
+
+    phase = derive_phase(records[0])
+    fields: dict = {"phase": phase}
+    if phase == PHASE_SUCCESS:
+        spu_list = [item.spu for item in client.get_publish_items(int(task_id)) if item.spu]
+        fields["spu_list"] = spu_list
+    reports.record(job_id, **fields)
+    reports.add_event(job_id, "sync", f"task={task_id} 平台状态={phase}")
+    return reports.get_job(job_id) or job

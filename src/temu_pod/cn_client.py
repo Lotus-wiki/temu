@@ -56,6 +56,17 @@ class AuthRequired(CnError):
         super().__init__(401, message)
 
 
+class NetworkError(CnError):
+    """连接中断 / 超时 / DNS 失败。
+
+    继承 CnError 是为了让上层只写一处 except;code 固定 0——请求可能已经在服务端
+    生效了,这个错误**不代表操作失败**,调用方不能据此重发写请求。
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(0, f"网络错误:{message}")
+
+
 def _parse_code(value: Any) -> int | None:
     """信封里的 code 可能是数字也可能是字符串,统一转 int;转不了返回 None。"""
     if isinstance(value, bool):
@@ -153,14 +164,18 @@ class CnClient:
         if self._tokens is not None:
             headers["Authorization"] = f"Bearer {self._tokens.access_token}"
 
-        response = self._http.request(
-            method,
-            f"{self._base_url}{path}",
-            params=params,
-            json=json,
-            headers=headers,
-            timeout=timeout or _TIMEOUT,
-        )
+        try:
+            response = self._http.request(
+                method,
+                f"{self._base_url}{path}",
+                params=params,
+                json=json,
+                headers=headers,
+                timeout=timeout or _TIMEOUT,
+            )
+        except httpx.HTTPError as exc:
+            # 连接被重置 / 超时。请求可能已经到达服务端,不能当成"没发出去"。
+            raise NetworkError(f"{method} {path} — {exc}") from exc
 
         if response.status_code >= 400:
             raise _error_from_response(response)

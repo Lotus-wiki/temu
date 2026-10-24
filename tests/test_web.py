@@ -968,3 +968,91 @@ def test_frontend_asks_server_for_templates():
     assert "templateIds" in source
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     assert "template-list" in html or "templates" in html
+
+
+def test_sync_route_restores_job_from_platform(tmp_path):
+    """网页上的「核对」:本地停在待发布、平台其实已上架,点一下补回来。"""
+    reports = ReportStore(tmp_path / "r.db")
+    factory = lambda: _scripted_client([], publish_done=True)  # noqa: E731
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        static_dir=STATIC_DIR,
+        client_factory=factory,
+        publish_interval_s=0.01,
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        job_id = reports.create_job(96, 1208, "p.png")
+        reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+        response = httpx.post(f"{base}/api/jobs/{job_id}/sync")
+        assert response.status_code == 200
+        body = response.json()["job"]
+        assert body["phase"] == PHASE_SUCCESS
+        assert "54573174625" in body["spu_list"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_sync_route_is_post_only(web):
+    """核对会写本地库,所以不给 GET——避免浏览器预取/误点触发。"""
+    job_id = web.reports.create_job(96, 1208, "p.png")
+    web.reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+    assert httpx.get(f"{web.base}/api/jobs/{job_id}/sync").status_code == 404
+
+
+def test_sync_route_requires_task_id(web):
+    job_id = web.reports.create_job(96, 1208, "p.png")
+    response = httpx.post(f"{web.base}/api/jobs/{job_id}/sync")
+    assert response.status_code == 409
+    assert "taskId" in response.json()["error"]
+
+
+def test_publish_returns_unknown_result_with_409_conflict_semantics(tmp_path):
+    """发布请求已发出但没等到结果:网页端不能当成普通失败(502),要给"结果未知"。"""
+    reports = ReportStore(tmp_path / "r.db")
+    factory = lambda: _scripted_client([], fail_task_page_after_publish=True)  # noqa: E731
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        static_dir=STATIC_DIR,
+        client_factory=factory,
+        publish_interval_s=0.01,
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        job_id = reports.create_job(96, 1208, "p.png")
+        reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+        response = httpx.post(
+            f"{base}/api/jobs/{job_id}/publish", json={"confirm": "PUBLISH"}
+        )
+        assert response.status_code == 409
+        message = response.json()["error"]
+        assert "结果未知" in message
+        assert "sync" in message
+        # 本地状态没被误判成失败,SPU 也没伪造出来
+        job = reports.get_job(job_id)
+        assert job["phase"] == PHASE_WAIT_PUBLISH
+        assert not job["spu_list"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_frontend_offers_sync_button_for_waiting_jobs():
+    """发布结果不明时必须有一个只读的核对入口,否则用户只能盲目重发。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "/sync`" in source or "/sync\"" in source
+    assert "function syncJob" in source
+    assert "核对" in source

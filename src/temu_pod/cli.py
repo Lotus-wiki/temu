@@ -11,7 +11,7 @@ from temu_pod.batch import run_batch
 from temu_pod.cn_client import CnClient, CnError
 from temu_pod.config import DEFAULT_TITLE_PREFIX, data_dir, db_path
 from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
-from temu_pod.pipeline import publish_and_wait, run_one
+from temu_pod.pipeline import PublishUncertain, publish_and_wait, run_one, sync_job
 from temu_pod.reports import ReportStore
 from temu_pod.settings import SettingsStore
 from temu_pod.store import Store
@@ -20,6 +20,9 @@ from temu_pod.web.runner import BatchRunner
 from temu_pod.web.server import ServerContext, create_server
 
 _DEFAULT_ACCOUNT = "default"
+
+# 发布后的轮询间隔。抽成模块常量是为了测试能调小,免得每条用例真等 5 秒。
+PUBLISH_POLL_INTERVAL_S = 5.0
 
 
 def _make_client() -> CnClient:
@@ -269,7 +272,17 @@ def _cmd_publish(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        task, items = publish_and_wait(client, reports, job_id=args.job_id, task_id=job["task_id"])
+        task, items = publish_and_wait(
+            client,
+            reports,
+            job_id=args.job_id,
+            task_id=job["task_id"],
+            interval_s=PUBLISH_POLL_INTERVAL_S,
+        )
+    except PublishUncertain as exc:
+        # 请求已经发出去了:说"发布失败"会误导用户再点一次
+        print(str(exc), file=sys.stderr)
+        return 3
     except CnError as exc:
         print(f"发布失败: {exc}", file=sys.stderr)
         return 1
@@ -280,6 +293,24 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     for item in items:
         detail = item.error_message or item.status_text
         print(f"  - {item.spu or '(无 SPU)'} {detail}")
+    return 0
+
+
+def _cmd_sync(args: argparse.Namespace) -> int:
+    """只读平台、写本地:把断线/超时后没跟上的状态补回来。绝不发布。"""
+    reports = ReportStore(db_path())
+    client = _make_client()
+    try:
+        job = sync_job(client, reports, job_id=args.job_id)
+    except CnError as exc:
+        print(f"核对失败: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    print(f"job={job['id']} 任务={job['task_id']} 平台阶段={job['phase'] or '-'}")
+    if job.get("spu_list"):
+        print(f"  SPU: {job['spu_list']}")
     return 0
 
 
@@ -422,6 +453,12 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status", help="查看任务记录")
     status.add_argument("--job-id", type=int, default=None)
     status.set_defaults(func=_cmd_status)
+
+    sync = sub.add_parser(
+        "sync", help="按平台真实状态核对本地 job(只读平台,不会发布)"
+    )
+    sync.add_argument("--job-id", type=int, required=True)
+    sync.set_defaults(func=_cmd_sync)
 
     serve = sub.add_parser("serve", help="启动本地网页(拖图、配置、历史)")
     serve.add_argument("--port", type=int, default=8765)

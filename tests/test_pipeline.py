@@ -10,9 +10,9 @@ from helpers import FIXTURES, _fixture, _tiny_png, make_client
 
 from temu_pod import cli
 from temu_pod.cn_client import CnError
-from temu_pod.pipeline import publish_and_wait, run_one
+from temu_pod.pipeline import PublishUncertain, publish_and_wait, run_one, sync_job
 from temu_pod.reports import ReportStore
-from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH, derive_phase
+from temu_pod.tasks import PHASE_PUBLISHING, PHASE_SUCCESS, PHASE_WAIT_PUBLISH, derive_phase
 
 
 def _json(name: str) -> dict:
@@ -27,6 +27,8 @@ def _scripted_client(
     *,
     bad_title: bool = False,
     publish_done: bool = False,
+    publish_in_progress: bool = False,
+    fail_task_page_after_publish: bool = False,
     on_title=None,
     fail_second_title: bool = False,
     shelf_init_data: dict | None = None,
@@ -42,6 +44,7 @@ def _scripted_client(
     preset_detail_data:替换 preset/detail 的 data(地垫快照带规格绑定图)。
     custom_templates:自建模板选项接口返回的数组(没有就返回空)。
     on_submit:收到提交体时回调,用于断言模板确实进了请求。
+    fail_task_page_after_publish:发布请求发出后连接断掉(结果未知场景)。
     """
     title_data = _json("title_generate.response.json")
     if bad_title:
@@ -52,24 +55,29 @@ def _scripted_client(
     # 标题接口只会为本次上传的图返回标题,所以记录一下 confirm 过的图号
     confirmed: list[str] = []
 
-    def _task_record(published: bool) -> dict:
+    def _task_record(status: str) -> dict:
+        published = status == "done"
+        publish_ok = 2 if published else 1 if status == "publishing" else 0
+        listing = "SUCCESS" if published else "PROCESSING" if status == "publishing" else "WAIT_PUBLISH"
         return {
             "taskId": 20562,
             "goodsId": 96,
             "storeId": 1216,
             "totalCount": 2,
             "mockupSuccessCount": 2,
-            "publishSuccessCount": 2 if published else 0,
-            "successCount": 2 if published else 0,
+            "publishSuccessCount": publish_ok,
+            "successCount": publish_ok,
             "failedCount": 0,
-            "listingStatus": "SUCCESS" if published else "WAIT_PUBLISH",
+            "listingStatus": listing,
             "tabCode": "ALL",
             "content": "",
         }
 
     # 真实流转:发布前 WAIT_PUBLISH,publish-start 之后才 SUCCESS。
     # publish_done=True 表示"这个任务在平台侧已经上架过了"(用于防重入用例)。
-    state = {"published": publish_done}
+    state = {
+        "status": "done" if publish_done else "publishing" if publish_in_progress else "wait"
+    }
     title_calls = {"n": 0}
 
     storage = _json("gallery_storage.response.json")
@@ -160,16 +168,19 @@ def _scripted_client(
             return httpx.Response(200, json=_json("submit.response.json"))
         if path.endswith("/merchant/task/publish-start"):
             calls.append("publish-start")
-            state["published"] = True
+            state["status"] = "done"
             return httpx.Response(200, json={"code": 0, "data": None})
         if path.endswith("/merchant/task/publish-items"):
             return httpx.Response(200, json=_json("publish_items.response.json"))
         if path.endswith("/merchant/task/page"):
+            if fail_task_page_after_publish and state["status"] == "done":
+                # 发布请求已经发出去、平台也在处理,但查询连接断了
+                raise httpx.ReadError("connection reset", request=request)
             return httpx.Response(
                 200,
                 json={
                     "code": 0,
-                    "data": {"tabs": [], "page": {"records": [_task_record(state["published"])]}},
+                    "data": {"tabs": [], "page": {"records": [_task_record(state["status"])]}},
                 },
             )
         raise AssertionError(f"未编排的请求: {request.method} {url}")
@@ -253,7 +264,9 @@ def test_publish_and_wait_calls_publish_start_with_confirmation(tmp_path):
     client = _scripted_client(calls, publish_done=True)
     reports = ReportStore(tmp_path / "r.db")
     job_id = reports.create_job(96, 1208, "p.png")
-    task, items = publish_and_wait(client, reports, job_id=job_id, task_id=20562)
+    task, items = publish_and_wait(
+        client, reports, job_id=job_id, task_id=20562, interval_s=0.01
+    )
 
     assert any("publish-start" in c for c in calls)
     assert derive_phase(task) == PHASE_SUCCESS
@@ -602,3 +615,95 @@ def test_run_one_skips_template_lookup_when_system_templates_exist(tmp_path):
         base_title="化妆包",
     )
     assert not any("mockup-templates/options" in call for call in calls)
+
+
+def test_publish_and_wait_reports_uncertain_when_polling_breaks(tmp_path):
+    """发布请求已经发出去了,查询结果时断网:不能判成失败,更不能自动重发。
+
+    真实事故(2026-10-24 job 9):publish-start 成功、平台 15:44 就上架了,
+    但轮询连接被重置,本地一直停在 WAIT_PUBLISH,用户以为发布没成功。
+    """
+    calls: list[str] = []
+    reports = ReportStore(tmp_path / "r.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+    client = _scripted_client(calls, fail_task_page_after_publish=True)
+    with pytest.raises(PublishUncertain) as exc:
+        publish_and_wait(client, reports, job_id=job_id, task_id=20562, interval_s=0.01)
+
+    assert "sync" in str(exc.value)  # 告诉用户下一步怎么核对
+    assert any("publish-start" in c for c in calls)  # 请求确实发出去了
+    job = reports.get_job(job_id)
+    assert job["phase"] == PHASE_WAIT_PUBLISH  # 没被误判成失败
+    assert not job["spu_list"]
+    steps = [e["step"] for e in reports.list_events(job_id)]
+    assert steps == ["publish", "publish-unknown"]
+
+
+def test_sync_job_fills_phase_and_spu_from_platform(tmp_path):
+    """本地停在待发布、平台其实已上架:sync 要把结果补回来。"""
+    reports = ReportStore(tmp_path / "r.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+    job = sync_job(_scripted_client([], publish_done=True), reports, job_id=job_id)
+
+    assert job["phase"] == PHASE_SUCCESS
+    assert job["spu_list"] == "54573174625,57811207982"
+    assert [e["step"] for e in reports.list_events(job_id)] == ["sync"]
+
+
+def test_sync_job_refreshes_phase_while_publishing(tmp_path):
+    reports = ReportStore(tmp_path / "r.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+    job = sync_job(_scripted_client([], publish_in_progress=True), reports, job_id=job_id)
+
+    assert job["phase"] == PHASE_PUBLISHING
+    assert not job["spu_list"]
+
+
+def test_sync_job_requires_task_id(tmp_path):
+    reports = ReportStore(tmp_path / "r.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    with pytest.raises(CnError):
+        sync_job(_scripted_client([]), reports, job_id=job_id)
+
+
+def test_cli_publish_reports_unknown_result_without_saying_failed(
+    tmp_path, monkeypatch, capsys
+):
+    """断线时 CLI 必须说"结果未知",不能打"发布失败"——那会诱导用户重发。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+    monkeypatch.setattr(cli, "PUBLISH_POLL_INTERVAL_S", 0.01)
+    monkeypatch.setattr(
+        cli, "_make_client", lambda: _scripted_client([], fail_task_page_after_publish=True)
+    )
+    rc = cli.main(["publish", "--job-id", str(job_id), "--confirm-publish"])
+
+    err = capsys.readouterr().err
+    assert rc == 3  # 与"明确失败"(1)区分开,脚本能据此决定要不要重试
+    assert "结果未知" in err
+    assert "发布失败" not in err
+    assert "sync" in err
+
+
+def test_cli_sync_restores_state_from_platform(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    reports = ReportStore(tmp_path / "temu-pod.db")
+    job_id = reports.create_job(96, 1208, "p.png")
+    reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client([], publish_done=True))
+    assert cli.main(["sync", "--job-id", str(job_id)]) == 0
+
+    out = capsys.readouterr().out
+    assert PHASE_SUCCESS in out
+    assert "54573174625" in out
+    assert reports.get_job(job_id)["phase"] == PHASE_SUCCESS

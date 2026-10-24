@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from temu_pod.cn_client import CnClient, CnError
+from temu_pod.cn_client import CnClient, CnError, NetworkError
 
 
 def make_client(handler):
@@ -299,3 +299,19 @@ def test_refresh_returning_code_500_raises_auth_required():
     with pytest.raises(AuthRequired) as exc:
         client.request("GET", "/x")
     assert "boom" in str(exc.value)
+
+
+def test_transport_error_becomes_network_error():
+    """连接被重置/超时不能让 traceback 冒到用户脸上:统一包成可读的异常。"""
+
+    def handler(request):
+        raise httpx.ConnectError("connection reset", request=request)
+
+    with pytest.raises(NetworkError) as exc:
+        make_client(handler).request("GET", "/x")
+    assert "网络" in str(exc.value)
+
+
+def test_network_error_is_a_cn_error():
+    """上层到处都在 except CnError,网络异常必须能被同一处接住。"""
+    assert issubclass(NetworkError, CnError)

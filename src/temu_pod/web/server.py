@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 from temu_pod.cn_client import CnError
 from temu_pod.gallery import ALLOWED_SUFFIXES
-from temu_pod.pipeline import publish_and_wait
+from temu_pod.pipeline import PublishUncertain, publish_and_wait, sync_job
 from temu_pod.settings import AppConfig, validate_config
 from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH, derive_phase
 
@@ -50,6 +50,8 @@ class ServerContext:
     static_dir: Path | None = None
     pattern_dir: Path | None = None
     client_factory: Callable[[], Any] | None = None
+    # 发布后的轮询间隔;测试里调小,生产保持 5 秒
+    publish_interval_s: float = 5.0
 
     def make_client(self) -> Any:
         if self.client_factory is None:
@@ -461,8 +463,16 @@ class Handler(BaseHTTPRequestHandler):
                 )
             try:
                 publish_and_wait(
-                    client, self.context.reports, job_id=job_id, task_id=job["task_id"]
+                    client,
+                    self.context.reports,
+                    job_id=job_id,
+                    task_id=job["task_id"],
+                    interval_s=self.context.publish_interval_s,
                 )
+            except PublishUncertain as exc:
+                # 请求已经发出去了,平台可能已上架。别报 502「发布失败」诱导用户重发,
+                # 用 409 明确表示"状态待核对",并指向 sync。
+                raise _ApiError(HTTPStatus.CONFLICT, str(exc)) from None
             except CnError as exc:
                 self.context.reports.record(job_id, error=str(exc))
                 raise _ApiError(HTTPStatus.BAD_GATEWAY, f"发布失败:{exc}") from None
@@ -470,6 +480,22 @@ class Handler(BaseHTTPRequestHandler):
             client.close()
 
         self._send_json({"job": self.context.reports.get_job(job_id)})
+
+    def _post_sync(self, params: dict, query: dict) -> None:
+        """按平台真实状态核对本地 job。只写本地库,不会发布任何东西。"""
+        job_id = int(params["id"])
+        job = self.context.reports.get_job(job_id)
+        if job is None:
+            raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到 job {job_id}")
+        if not job.get("task_id"):
+            raise _ApiError(HTTPStatus.CONFLICT, f"job {job_id} 还没有 taskId,没有可核对的状态")
+
+        client = self.context.make_client()
+        try:
+            synced = sync_job(client, self.context.reports, job_id=job_id)
+        finally:
+            client.close()
+        self._send_json({"job": synced})
 
 
 def _run_item(job: dict) -> dict:
@@ -569,6 +595,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("POST", re.compile(r"^/api/patterns$"), "_post_patterns"),
     ("POST", re.compile(r"^/api/runs$"), "_post_runs"),
     ("POST", re.compile(r"^/api/jobs/(?P<id>\d+)/publish$"), "_post_publish"),
+    ("POST", re.compile(r"^/api/jobs/(?P<id>\d+)/sync$"), "_post_sync"),
 ]
 
 
