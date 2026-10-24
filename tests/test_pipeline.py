@@ -30,6 +30,7 @@ def _scripted_client(
     on_title=None,
     fail_second_title: bool = False,
     shelf_init_data: dict | None = None,
+    preset_detail_data: dict | None = None,
     custom_templates: list | None = None,
     on_submit=None,
 ):
@@ -38,6 +39,7 @@ def _scripted_client(
     on_title:收到标题请求体时回调(用于断言前缀/违禁词确实发出去了)。
     fail_second_title:第二次及以后的标题请求返回 success=False(串行失败隔离用)。
     shelf_init_data:替换 shelf/init 的 data(地垫没有系统模板,需要空列表)。
+    preset_detail_data:替换 preset/detail 的 data(地垫快照带规格绑定图)。
     custom_templates:自建模板选项接口返回的数组(没有就返回空)。
     on_submit:收到提交体时回调,用于断言模板确实进了请求。
     """
@@ -72,7 +74,7 @@ def _scripted_client(
 
     storage = _json("gallery_storage.response.json")
     shelf_init = _json("shelf_init.response.json")
-    preset_detail = _json("preset_detail.response.json")
+    preset_detail = preset_detail_data if preset_detail_data is not None else _json("preset_detail.response.json")
     goods_detail = _json("goods_detail.response.json")
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -503,6 +505,7 @@ def test_run_one_submits_custom_template_when_no_system_template(tmp_path):
     client = _scripted_client(
         calls,
         shelf_init_data=_init_without_templates(),
+        preset_detail_data=_json("preset_detail_mattress.response.json"),
         custom_templates=_custom_options_payload(),
         on_submit=lambda body: submitted.update(body),
     )
@@ -515,6 +518,7 @@ def test_run_one_submits_custom_template_when_no_system_template(tmp_path):
         pattern_paths=[_tiny_png(tmp_path / "p.png")],
         base_title="地垫",
         template_ids=(2070,),
+        sku_ids=(350, 351, 352, 371),
     )
 
     assert result.publish_ready is True
@@ -523,6 +527,11 @@ def test_run_one_submits_custom_template_when_no_system_template(tmp_path):
     assert templates[0]["templateKey"] == "merchant-template-2070"
     assert len(templates[0]["images"]) == 13  # 9 轮播 + 4 SKU 预览
     assert len(submitted["carouselOrders"]) == 9
+    assert len(submitted["replacementImages"]) == 4
+    assert [r["skuKey"] for r in submitted["replacementImages"]] == [
+        "SPEC_DRAFT:SOURCE:110:261", "SPEC_DRAFT:SOURCE:110:262",
+        "SPEC_DRAFT:SOURCE:110:263", "SPEC_DRAFT:SOURCE:110:300",
+    ]
     assert any("mockup-templates/options" in call for call in calls)
 
 

@@ -81,6 +81,12 @@ SKU_SPECS_KEYS = ["specColumns", "skus", "sizeCharts", "sizeChartGroups"]
 
 PATTERN_IMAGE_KEYS = ["galleryImageId", "fileId", "uploadProof", "objectKey", "fileName", "pictureNo"]
 
+REPLACEMENT_IMAGE_KEYS = [
+    "templateId", "templateKey", "imageType", "imageSource", "psdFileId", "sliceIndex",
+    "sourceObjectKey", "needMockup", "sortNo", "skuKey", "targetSpecKey", "bizType",
+    "sceneCode",
+]
+
 TITLE_KEYS = ["storeId", "pictureNo", "titleCn", "titleEn"]
 
 SHIPMENT_KEYS = ["deliveryTime", "deliveryTimeText", "freightNotes"]
@@ -472,6 +478,22 @@ def _sku_id(item: dict) -> int | None:
         return None
 
 
+def _binding_keys(sku: dict) -> list[str]:
+    """skuImageBindingKeys 去空去重(保持快照原始顺序),这就是平台
+    "第1行 SKU 缺少已绑定的规格图片"校验时要拿去和 replacementImages[].skuKey
+    对的那串键。"""
+    keys: list[str] = []
+    seen: set[str] = set()
+    for item in (sku.get("skuImageBindingKeys") or []):
+        if not isinstance(item, str):
+            continue
+        key = item.strip()
+        if key and key not in seen:
+            seen.add(key)
+            keys.append(key)
+    return keys
+
+
 def build_skus(preset: PresetDetail, sku_ids: tuple[int, ...] | None = None) -> list[dict]:
     """SKU 图不走 skus[].images,提交时一律清空(事实 7)。
 
@@ -502,8 +524,117 @@ def build_skus(preset: PresetDetail, sku_ids: tuple[int, ...] | None = None) -> 
             for ref in (sku.get("specValueRefs") or [])
             if isinstance(ref, dict)
         ]
+        # 规格绑定的键从快照原样带进提交体,提交时靠它和 replacementImages 对上
+        sku["skuImageBindingKeys"] = _binding_keys(item)
         skus.append(sku)
     return skus
+
+
+def _preset_replacement_images(preset: PresetDetail) -> list[dict]:
+    """快照里历史存好的规格绑定图(前端预存进 preset,应用预设时再拿出来)。"""
+    out: list[dict] = []
+    for item in (preset.sku_snapshot or {}).get("replacementImages") or []:
+        if not isinstance(item, dict):
+            continue
+        out.append(copy.deepcopy(item))
+    return out
+
+
+def build_replacement_images(
+    templates: list[dict], preset: PresetDetail, sku_ids: tuple[int, ...] | None
+) -> list[dict]:
+    """SKU 预览图的规格绑定:每个要发的 SKU 都必须有一条对得上的记录。
+
+    自建模板的预览切片 skuKey 是 goods 第一个 SKU(前端 mo()),和规格绑定键对不上;
+    平台按 skuImageBindingKeys 逐行校验「缺少已绑定的规格图片」,绑定信息只能走
+    replacementImages。前端应用预设时会把 preset 里存好的绑定图原样装回提交体,
+    和当前选了哪个模板无关(那批绑定图就是给这些规格值用的)。
+    """
+    # 历史绑定:前端应用预设后直接进 Ie.value,提交时原样回传;缺的再按模板补
+    saved_by_spec: dict[str, dict] = {}
+    for item in _preset_replacement_images(preset):
+        key = str(item.get("targetSpecKey") or "").strip()
+        if key:
+            saved_by_spec.setdefault(key, item)
+
+    source = [
+        item for item in (preset.sku_snapshot or {}).get("skus") or [] if isinstance(item, dict)
+    ]
+    if sku_ids is not None:
+        wanted = set(sku_ids)
+        source = [item for item in source if _sku_id(item) in wanted]
+
+    def _target_spec_key(sku: dict) -> str:
+        for ref in sku.get("specValueRefs") or []:
+            if isinstance(ref, dict):
+                column = str(ref.get("specName") or "").strip()
+                value = str(ref.get("specValue") or "").strip()
+                if column and value:
+                    return f"{column}-{value}"
+        return ""
+
+    # 模板里现成的 SKU_PREVIEW 切片(自建模板按切片顺序 = 规格顺序)
+    preview_slices = [
+        image
+        for template in templates
+        for image in template.get("images") or []
+        if image.get("imageType") == "SKU_PREVIEW"
+    ]
+
+    # 模板里已有的 SKU_PREVIEW 切片如果 skuKey 能对上绑定键,这个 SKU 不用补
+    # (化妆包的系统模板就是这样:切片本身就是 SPEC:specId:valueId)
+    def _template_satisfies(binding_keys: list[str]) -> bool:
+        wanted = set(binding_keys)
+        for template in templates:
+            for image in template.get("images") or []:
+                if image.get("imageType") != "SKU_PREVIEW":
+                    continue
+                if str(image.get("skuKey") or "").strip() in wanted:
+                    return True
+        return False
+
+    out: list[dict] = []
+    for position, sku in enumerate(source):
+        binding_keys = _binding_keys(sku)
+        if not binding_keys:
+            continue
+        # 模板里没有 SKU_PREVIEW 切片时,再补历史绑定也救不回来:标记缺绑定
+        if not preview_slices:
+            continue
+        if _template_satisfies(binding_keys):
+            continue
+        spec_key = _target_spec_key(sku)
+        target = saved_by_spec.get(spec_key) if spec_key else None
+        if target is not None:
+            image = copy.deepcopy(target)
+            # 子集变化时规格值可能没变但绑定的 SKU 变了:键要跟着当前快照走
+            image["skuKey"] = binding_keys[0]
+            if spec_key:
+                image["targetSpecKey"] = spec_key
+            # 历史绑定图是给「这个规格值」用的,跟当时用哪个模板无关;
+            # 提交时要把模板信息对齐到本次提交选中的自建模板
+            if preview_slices:
+                image["templateId"] = preview_slices[0].get("templateId")
+                image["templateKey"] = preview_slices[0].get("templateKey")
+                image["psdFileId"] = preview_slices[0].get("psdFileId")
+            out.append(_reorder(image, REPLACEMENT_IMAGE_KEYS))
+            continue
+
+        # 没有历史绑定就按「模板预览切片顺序 = 规格顺序」补一条(地垫的用法)
+        if position >= len(preview_slices):
+            continue
+        matched = preview_slices[position]
+        out.append(
+            _reorder(
+                {
+                    **{k: matched.get(k) for k in REPLACEMENT_IMAGE_KEYS},
+                    "skuKey": binding_keys[0],
+                    "targetSpecKey": spec_key,
+                },
+                REPLACEMENT_IMAGE_KEYS,
+            )
+        )
+    return out
 
 
 def build_sku_specs(preset: PresetDetail, goods: GoodsDetail, skus: list[dict]) -> dict:
@@ -628,7 +759,7 @@ def build_submit_payload(
         "categorySnapshot": copy.deepcopy(preset.category_snapshot or {}),
         "mockupTemplates": templates,
         "patternImages": build_pattern_images(pattern_images),
-        "replacementImages": [],
+        "replacementImages": build_replacement_images(templates, preset, sku_ids),
         "attributes": attributes,
         "skuSpecs": build_sku_specs(preset, goods, skus),
         "skus": skus,
@@ -676,5 +807,34 @@ def validate_payload(payload: dict) -> list[str]:
 
     if not (payload.get("skuSpecs") or {}).get("skus"):
         problems.append("没有 SKU")
+
+    # 平台对每个 SKU 校验:「SKU 缺少已绑定的规格图片」。本地先自己算一遍,
+    # 别把能预见的错误留到提交之后。
+    skus = (payload.get("skuSpecs") or {}).get("skus") or []
+    replacement = payload.get("replacementImages") or []
+    bound_sku_keys = {
+        str(item.get("skuKey") or "").strip()
+        for item in replacement
+        if isinstance(item, dict) and str(item.get("skuKey") or "").strip()
+    }
+    for sku in skus:
+        if not isinstance(sku, dict):
+            continue
+        keys = {k for k in (sku.get("skuImageBindingKeys") or []) if str(k).strip()}
+        if not keys:
+            continue
+        # 模板切片本身就能对上(系统模板的 SKU_PREVIEW),也算已绑定
+        satisfied = any(
+            str(image.get("skuKey") or "").strip() in keys
+            for template in payload.get("mockupTemplates") or []
+            if isinstance(template, dict)
+            for image in template.get("images") or []
+            if isinstance(image, dict) and image.get("imageType") == "SKU_PREVIEW"
+        )
+        if satisfied:
+            continue
+        if not (keys & bound_sku_keys):
+            label = sku.get("skuName") or sku.get("id") or "?"
+            problems.append(f"SKU「{label}」缺少已绑定的规格图片")
 
     return problems

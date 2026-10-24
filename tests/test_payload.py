@@ -537,3 +537,95 @@ def test_template_selection_keeps_system_only_when_ids_are_empty():
     goods = parse_goods_detail(_fixture("goods_detail.response.json")["data"])
     kept = build_selected_templates(init, _custom_options(), goods, None)
     assert [t["templateId"] for t in kept] == [2000]
+
+
+# ---- SKU 规格图片绑定:平台要求每个 SKU 都有已绑定的 SKU 预览图 ----
+
+def _mattress_preset():
+    return parse_preset_detail(_fixture("preset_detail_mattress.response.json")["data"])
+
+
+def test_custom_template_binds_each_spec_to_a_sku_preview_slice():
+    """平台会拒"第1行 SKU 缺少已绑定的规格图片":绑定信息只能走 replacementImages。
+
+    自建模板的预览切片 skuKey 是 goods 首个 SKU(前端 mo()),跟规格绑定键对不上;
+    前端会为每个规格值补一条 replacementImage,把 skuKey 换成规格的 bindingKey。
+    """
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    payload = build_submit_payload(
+        init=ShelfInit(goods=Goods(goods_id=95, title="x")),
+        preset=_mattress_preset(),
+        goods=goods,
+        pattern_images=[GalleryImage(1, "TJ1", "k.png", "p.png")],
+        titles=[TitleRow("TJ1", "标题", "", success=True)],
+        public_base_url="https://cdn.example",
+        sku_ids=(350, 351, 352, 371),
+        template_ids=(2070,),
+        custom_templates=_custom_options(),
+    )
+
+    replacement = payload["replacementImages"]
+    assert [r["targetSpecKey"] for r in replacement] == [
+        "尺码-40cmX60cm", "尺码-50cmX80cm", "尺码-60cmX90cm", "尺码-80X120cm",
+    ]
+    assert [r["skuKey"] for r in replacement] == [
+        "SPEC_DRAFT:SOURCE:110:261", "SPEC_DRAFT:SOURCE:110:262",
+        "SPEC_DRAFT:SOURCE:110:263", "SPEC_DRAFT:SOURCE:110:300",
+    ]
+    assert [r["sliceIndex"] for r in replacement] == [1, 2, 3, 4]
+    assert [r["sortNo"] for r in replacement] == [1, 2, 3, 4]
+    saved = _mattress_preset().sku_snapshot["replacementImages"]
+    assert [r["sourceObjectKey"] for r in replacement] == [s["sourceObjectKey"] for s in saved]
+    assert all(r["templateId"] == 2070 for r in replacement)
+    assert all(r["templateKey"] == "merchant-template-2070" for r in replacement)
+    assert all(r["imageType"] == "SKU_PREVIEW" for r in replacement)
+    assert all(r["imageSource"] == "CUSTOM_TEMPLATE" for r in replacement)
+    assert all(r["bizType"] == "MOCKUP_TEMPLATE" for r in replacement)
+    assert all(r["sceneCode"] == "MOCKUP_TEMPLATE_PREVIEW" for r in replacement)
+    assert validate_payload(payload) == []
+
+
+def test_selected_sku_subset_only_binds_selected_specs():
+    """只发 350/371 时,不能把另外两个规格的绑定一起塞进去。"""
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    payload = build_submit_payload(
+        init=ShelfInit(goods=Goods(goods_id=95, title="x")),
+        preset=_mattress_preset(),
+        goods=goods,
+        pattern_images=[GalleryImage(1, "TJ1", "k.png", "p.png")],
+        titles=[TitleRow("TJ1", "标题", "", success=True)],
+        public_base_url="https://cdn.example",
+        sku_ids=(350, 371),
+        template_ids=(2070,),
+        custom_templates=_custom_options(),
+    )
+    assert [r["skuKey"] for r in payload["replacementImages"]] == [
+        "SPEC_DRAFT:SOURCE:110:261", "SPEC_DRAFT:SOURCE:110:300",
+    ]
+
+
+def test_system_template_payload_still_has_no_replacement_images():
+    """化妆包走系统模板:预览切片本身就是 SPEC 键,不需要 replacementImages。"""
+    payload = _build_golden_payload()
+    assert payload["replacementImages"] == []
+
+
+def test_validate_flags_sku_without_bound_preview_image():
+    """模板没有 SKU 预览切片时,本地就和平台一样拦下,不必等一次真实提交。"""
+    goods = replace(parse_goods_detail(_fixture("goods_detail.response.json")["data"]),
+                    first_sku_key="SKU_350")
+    payload = build_submit_payload(
+        init=ShelfInit(goods=Goods(goods_id=95, title="x")),
+        preset=_mattress_preset(),
+        goods=goods,
+        pattern_images=[GalleryImage(1, "TJ1", "k.png", "p.png")],
+        titles=[TitleRow("TJ1", "标题", "", success=True)],
+        public_base_url="https://cdn.example",
+        sku_ids=(350,),
+        template_ids=(1427,),  # 化妆包模板没有 skuPreview
+        custom_templates=_custom_options(),
+    )
+    problems = validate_payload(payload)
+    assert any("已绑定的规格图片" in p for p in problems)

@@ -1,0 +1,1130 @@
+{
+  "code": 0,
+  "data": {
+    "presetId": 1226,
+    "presetName": "矩形地垫1️⃣",
+    "saveScopes": [
+      "STORE",
+      "CATEGORY",
+      "ATTRIBUTE",
+      "SKU"
+    ],
+    "storeSnapshot": {
+      "stores": [
+        {
+          "storeId": 1216,
+          "storeName": "SolarTerms",
+          "platformId": 2,
+          "storeNickname": "SolarTerms"
+        }
+      ],
+      "storeIds": [
+        1216
+      ],
+      "patternAssignMode": "LIMIT"
+    },
+    "categorySnapshot": {
+      "source": "GOODS_CATEGORY",
+      "categoryId": 12253,
+      "originCode": "43000000000031",
+      "originName": "浙江省",
+      "platformId": 1,
+      "categoryName": "门口地垫",
+      "categoryPath": "家居、厨房用品/家居装饰/门口地垫",
+      "categoryPathIds": "9711/12015/12253"
+    },
+    "mockupSnapshot": null,
+    "attributeSnapshot": {
+      "form": {
+        "craft": "热转印",
+        "shape": "",
+        "videos": [],
+        "brandId": null,
+        "editType": "",
+        "material": "涤纶",
+        "brandName": "",
+        "brandSource": "",
+        "packageType": "2",
+        "weightRange": "",
+        "materialType": "",
+        "packageShape": "1",
+        "shippingMode": "",
+        "coverMaterial": "涤纶",
+        "isCustomGoods": false,
+        "originCountry": "中国大陆",
+        "packageImages": [
+          {
+            "fileName": "达伦包装袋.png",
+            "objectKey": "v2/product/shelf-data/2026/08/31/da9ae1ce-5831-448c-b641-384842e5e2d8.png",
+            "materialId": 2838
+          }
+        ],
+        "originProvince": "浙江省",
+        "textileMaterial": "涤纶",
+        "coverMaterialRatio": "100.00",
+        "customizedTechnologyType": null,
+        "customizedTechnologyFirstType": null,
+        "customizedTechnologyTwiceType": null
+      },
+      "craft": "热转印",
+      "material": "涤纶",
+      "attributes": [
+        {
+          "id": "temu-1965501",
+          "pid": 1013,
+          "vid": 25073,
+          "sort": 0,
+          "refPid": 423,
+          "values": [
+            {
+              "vid": 25073,
+              "sort": 0,
+              "propValue": "圣诞节",
+              "valueCode": "25073",
+              "valueUnit": null,
+              "attributeValue": "圣诞节",
+              "attributeValueId": 25073
+            }
+          ],
+          "propName": "节假日",
+          "required": false,
+          "inputType": 0,
+          "propValue": "圣诞节",
+          "valueCode": "25073",
+          "valueText": "圣诞节",
+          "valueUnit": null,
+          "isRequired": 0,
+          "attributeId": 1013,
+          "controlType": 1,
+          "templatePid": 1965501,
+          "attributeCode": "1965501",
+          "attributeName": "节假日",
+          "attributeValue": "圣诞节",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965502",
+          "pid": 4,
+          "vid": 2211,
+          "sort": 1,
+          "refPid": 20,
+          "values": [
+            {
+              "vid": 2211,
+              "sort": 0,
+              "propValue": "机洗",
+              "valueCode": "2211",
+              "valueUnit": null,
+              "attributeValue": "机洗",
+              "attributeValueId": 2211
+            }
+          ],
+          "propName": "护理说明",
+          "required": true,
+          "inputType": 0,
+          "propValue": "机洗",
+          "valueCode": "2211",
+          "valueText": "机洗",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 4,
+          "controlType": 1,
+          "templatePid": 1965502,
+          "attributeCode": "1965502",
+          "attributeName": "护理说明",
+          "attributeValue": "机洗",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965503",
+          "pid": 112,
+          "vid": 2463,
+          "sort": 2,
+          "refPid": 131,
+          "values": [
+            {
+              "vid": 2463,
+              "sort": 0,
+              "propValue": "矩形",
+              "valueCode": "2463",
+              "valueUnit": null,
+              "attributeValue": "矩形",
+              "attributeValueId": 2463
+            }
+          ],
+          "propName": "形状",
+          "required": true,
+          "inputType": 0,
+          "propValue": "矩形",
+          "valueCode": "2463",
+          "valueText": "矩形",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 112,
+          "controlType": 1,
+          "templatePid": 1965503,
+          "attributeCode": "1965503",
+          "attributeName": "形状",
+          "attributeValue": "矩形",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965504",
+          "pid": 151,
+          "vid": 3299,
+          "sort": 3,
+          "refPid": 555,
+          "values": [
+            {
+              "vid": 3299,
+              "sort": 0,
+              "propValue": "机器制作",
+              "valueCode": "3299",
+              "valueUnit": null,
+              "attributeValue": "机器制作",
+              "attributeValueId": 3299
+            }
+          ],
+          "propName": "制造类型",
+          "required": false,
+          "inputType": 0,
+          "propValue": "机器制作",
+          "valueCode": "3299",
+          "valueText": "机器制作",
+          "valueUnit": null,
+          "isRequired": 0,
+          "attributeId": 151,
+          "controlType": 1,
+          "templatePid": 1965504,
+          "attributeCode": "1965504",
+          "attributeName": "制造类型",
+          "attributeValue": "机器制作",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965505",
+          "pid": 150,
+          "vid": 0,
+          "sort": 4,
+          "refPid": 556,
+          "values": [],
+          "propName": "背衬材料",
+          "required": false,
+          "inputType": 0,
+          "propValue": "",
+          "valueCode": "",
+          "valueText": "",
+          "valueUnit": null,
+          "isRequired": 0,
+          "attributeId": 150,
+          "controlType": 1,
+          "templatePid": 1965505,
+          "attributeCode": "1965505",
+          "attributeName": "背衬材料",
+          "attributeValue": "",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965506",
+          "pid": 10,
+          "vid": 0,
+          "sort": 5,
+          "refPid": 26,
+          "values": [],
+          "propName": "图案",
+          "required": false,
+          "inputType": 0,
+          "propValue": "",
+          "valueCode": "",
+          "valueText": "",
+          "valueUnit": null,
+          "isRequired": 0,
+          "attributeId": 10,
+          "controlType": 1,
+          "templatePid": 1965506,
+          "attributeCode": "1965506",
+          "attributeName": "图案",
+          "attributeValue": "",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965507",
+          "pid": 127,
+          "vid": 85389,
+          "sort": 6,
+          "refPid": 202,
+          "values": [
+            {
+              "vid": 85389,
+              "sort": 0,
+              "propValue": "梭织",
+              "valueCode": "85389",
+              "valueUnit": null,
+              "attributeValue": "梭织",
+              "attributeValueId": 85389
+            }
+          ],
+          "propName": "编织类型",
+          "required": true,
+          "inputType": 0,
+          "propValue": "梭织",
+          "valueCode": "85389",
+          "valueText": "梭织",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 127,
+          "controlType": 1,
+          "templatePid": 1965507,
+          "attributeCode": "1965507",
+          "attributeName": "编织类型",
+          "attributeValue": "梭织",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965510",
+          "pid": 1829,
+          "vid": 69450,
+          "sort": 9,
+          "refPid": 4095,
+          "values": [
+            {
+              "vid": 69450,
+              "sort": 0,
+              "propValue": "否",
+              "valueCode": "69450",
+              "valueUnit": null,
+              "attributeValue": "否",
+              "attributeValueId": 69450
+            }
+          ],
+          "propName": "是否有面积≥2.16m²的sku",
+          "required": true,
+          "inputType": 0,
+          "propValue": "否",
+          "valueCode": "69450",
+          "valueText": "否",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 1829,
+          "controlType": 1,
+          "templatePid": 1965510,
+          "attributeCode": "1965510",
+          "attributeName": "是否有面积≥2.16m²的sku",
+          "attributeValue": "否",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965511",
+          "pid": 1832,
+          "vid": 69452,
+          "sort": 10,
+          "refPid": 4096,
+          "values": [
+            {
+              "vid": 69452,
+              "sort": 0,
+              "propValue": "否",
+              "valueCode": "69452",
+              "valueUnit": null,
+              "attributeValue": "否",
+              "attributeValueId": 69452
+            }
+          ],
+          "propName": "是否有最长边≥1.8msku",
+          "required": true,
+          "inputType": 0,
+          "propValue": "否",
+          "valueCode": "69452",
+          "valueText": "否",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 1832,
+          "controlType": 1,
+          "templatePid": 1965511,
+          "attributeCode": "1965511",
+          "attributeName": "是否有最长边≥1.8msku",
+          "attributeValue": "否",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965512",
+          "pid": 2077,
+          "vid": 198652,
+          "sort": 11,
+          "refPid": 6958,
+          "values": [
+            {
+              "vid": 198652,
+              "sort": 0,
+              "propValue": "纺织品材质",
+              "valueCode": "198652",
+              "valueUnit": null,
+              "attributeValue": "纺织品材质",
+              "attributeValueId": 198652
+            }
+          ],
+          "propName": "材质类型",
+          "required": true,
+          "inputType": 0,
+          "propValue": "纺织品材质",
+          "valueCode": "198652",
+          "valueText": "纺织品材质",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 2077,
+          "controlType": 1,
+          "templatePid": 1965512,
+          "attributeCode": "1965512",
+          "attributeName": "材质类型",
+          "attributeValue": "纺织品材质",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965513",
+          "pid": 2078,
+          "vid": 198964,
+          "sort": 12,
+          "refPid": 6959,
+          "values": [
+            {
+              "vid": 198964,
+              "sort": 0,
+              "propValue": "法兰绒",
+              "valueCode": "198964",
+              "valueUnit": null,
+              "attributeValue": "法兰绒",
+              "attributeValueId": 198964
+            }
+          ],
+          "propName": "纺织品材质",
+          "required": true,
+          "inputType": 0,
+          "propValue": "法兰绒",
+          "valueCode": "198964",
+          "valueText": "法兰绒",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 2078,
+          "controlType": 1,
+          "templatePid": 1965513,
+          "attributeCode": "1965513",
+          "attributeName": "纺织品材质",
+          "attributeValue": "法兰绒",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965516",
+          "pid": 2357,
+          "vid": 335301,
+          "sort": 15,
+          "refPid": 7592,
+          "values": [
+            {
+              "vid": 335301,
+              "sort": 0,
+              "propValue": "粘绒",
+              "valueCode": "335301",
+              "valueUnit": null,
+              "attributeValue": "粘绒",
+              "attributeValueId": 335301
+            }
+          ],
+          "propName": "商品绒毛类型",
+          "required": true,
+          "inputType": 0,
+          "propValue": "粘绒",
+          "valueCode": "335301",
+          "valueText": "粘绒",
+          "valueUnit": null,
+          "isRequired": 1,
+          "attributeId": 2357,
+          "controlType": 1,
+          "templatePid": 1965516,
+          "attributeCode": "1965516",
+          "attributeName": "商品绒毛类型",
+          "attributeValue": "粘绒",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965517",
+          "pid": 1776,
+          "vid": 0,
+          "sort": 16,
+          "refPid": 3980,
+          "values": [
+            {
+              "vid": 0,
+              "sort": 0,
+              "propValue": "480",
+              "valueCode": "480",
+              "valueUnit": "g/㎡",
+              "attributeValue": "480",
+              "attributeValueId": 1776
+            }
+          ],
+          "propName": "平方克重（g/㎡）",
+          "required": true,
+          "inputType": 2,
+          "propValue": "480",
+          "valueCode": "480",
+          "valueText": "480",
+          "valueUnit": "g/㎡",
+          "isRequired": 1,
+          "attributeId": 1776,
+          "controlType": 0,
+          "templatePid": 1965517,
+          "attributeCode": "1965517",
+          "attributeName": "平方克重（g/㎡）",
+          "attributeValue": "480",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        },
+        {
+          "id": "temu-1965508",
+          "pid": 2,
+          "vid": 46248,
+          "sort": 7,
+          "refPid": 2016,
+          "values": [
+            {
+              "vid": 46248,
+              "sort": 0,
+              "propValue": "涤纶",
+              "valueCode": "46248",
+              "valueUnit": "%",
+              "attributeValue": "涤纶:100%",
+              "attributeValueId": 46248,
+              "numberInputValue": "100"
+            }
+          ],
+          "propName": "材料",
+          "required": true,
+          "inputType": 0,
+          "propValue": "涤纶",
+          "valueCode": "46248",
+          "valueText": "涤纶",
+          "valueUnit": "%",
+          "isRequired": 1,
+          "attributeId": 2,
+          "controlType": 16,
+          "templatePid": 1965508,
+          "attributeCode": "1965508",
+          "attributeName": "材料",
+          "attributeValue": "涤纶",
+          "valueExtendInfo": null,
+          "numberInputValue": ""
+        }
+      ],
+      "originCode": "43000000000031",
+      "originName": "浙江省",
+      "productSaleExtAttrReq": null,
+      "productOuterPackageReq": {
+        "packageType": 2,
+        "packageShape": 1
+      },
+      "customizedTechnologyReq": null,
+      "productOuterPackageText": {
+        "packageType": "软包装+软物",
+        "packageShape": "长方体"
+      },
+      "customizedTechnologyText": {
+        "firstType": "",
+        "twiceType": "",
+        "technologyType": "单一工艺"
+      }
+    },
+    "skuSnapshot": {
+      "skus": [
+        {
+          "id": 350,
+          "width": "30",
+          "height": "2",
+          "images": [],
+          "length": "40",
+          "weight": "140",
+          "barcode": "",
+          "skuCode": "",
+          "skuName": "40cmX60cm",
+          "codeType": 1,
+          "specText": "40cmX60cm",
+          "costPrice": "4.56",
+          "netWeight": "",
+          "salePrice": "",
+          "specValues": {
+            "尺码": "40cmX60cm"
+          },
+          "barcodeType": "EAN",
+          "isSensitive": 0,
+          "knifeLength": "",
+          "packageUnit": "件",
+          "packingList": [],
+          "skuCategory": "单品",
+          "sourceSkuId": 350,
+          "supplyPrice": "14",
+          "clientSkuKey": "SKU_DRAFT:SOURCE:350",
+          "packageItems": [
+            {
+              "quantity": "",
+              "accessory": ""
+            }
+          ],
+          "skuTotalUnit": 1,
+          "knifeTipAngle": "",
+          "specValueRefs": [
+            {
+              "specId": null,
+              "specName": "尺码",
+              "specValue": "40cmX60cm",
+              "bindingKey": "SPEC_DRAFT:SOURCE:110:261",
+              "parentSpecId": 3001,
+              "sourceSpecId": 110,
+              "goodsSkuSpecId": 110,
+              "sourceSpecValueId": 261,
+              "goodsSkuSpecValueId": 261
+            }
+          ],
+          "liquidCapacity": "",
+          "sensitiveTypes": [],
+          "batteryCapacity": "",
+          "packageListText": "",
+          "skuCategoryType": 1,
+          "skuCategoryUnit": 1,
+          "skuTotalQuantity": 1,
+          "sensitiveAttribute": "否",
+          "skuCategoryQuantity": 1,
+          "skuImageBindingKeys": [
+            "SPEC_DRAFT:SOURCE:110:261",
+            "SPEC:110:261"
+          ],
+          "packageTotalQuantity": "1"
+        },
+        {
+          "id": 351,
+          "width": "40",
+          "height": "2",
+          "images": [],
+          "length": "50",
+          "weight": "200",
+          "barcode": "",
+          "skuCode": "",
+          "skuName": "50cmX80cm",
+          "codeType": 1,
+          "specText": "50cmX80cm",
+          "costPrice": "7.6",
+          "netWeight": "",
+          "salePrice": "",
+          "specValues": {
+            "尺码": "50cmX80cm"
+          },
+          "barcodeType": "EAN",
+          "isSensitive": 0,
+          "knifeLength": "",
+          "packageUnit": "件",
+          "packingList": [],
+          "skuCategory": "单品",
+          "sourceSkuId": 351,
+          "supplyPrice": "23",
+          "clientSkuKey": "SKU_DRAFT:SOURCE:351",
+          "packageItems": [
+            {
+              "quantity": "",
+              "accessory": ""
+            }
+          ],
+          "skuTotalUnit": 1,
+          "knifeTipAngle": "",
+          "specValueRefs": [
+            {
+              "specId": null,
+              "specName": "尺码",
+              "specValue": "50cmX80cm",
+              "bindingKey": "SPEC_DRAFT:SOURCE:110:262",
+              "parentSpecId": 3001,
+              "sourceSpecId": 110,
+              "goodsSkuSpecId": 110,
+              "sourceSpecValueId": 262,
+              "goodsSkuSpecValueId": 262
+            }
+          ],
+          "liquidCapacity": "",
+          "sensitiveTypes": [],
+          "batteryCapacity": "",
+          "packageListText": "",
+          "skuCategoryType": 1,
+          "skuCategoryUnit": 1,
+          "skuTotalQuantity": 1,
+          "sensitiveAttribute": "否",
+          "skuCategoryQuantity": 1,
+          "skuImageBindingKeys": [
+            "SPEC_DRAFT:SOURCE:110:262",
+            "SPEC:110:262"
+          ],
+          "packageTotalQuantity": "1"
+        },
+        {
+          "id": 352,
+          "width": "35",
+          "height": "3",
+          "images": [],
+          "length": "45",
+          "weight": "300",
+          "barcode": "",
+          "skuCode": "",
+          "skuName": "60cmX90cm",
+          "codeType": 1,
+          "specText": "60cmX90cm",
+          "costPrice": "10.26",
+          "netWeight": "",
+          "salePrice": "",
+          "specValues": {
+            "尺码": "60cmX90cm"
+          },
+          "barcodeType": "EAN",
+          "isSensitive": 0,
+          "knifeLength": "",
+          "packageUnit": "件",
+          "packingList": [],
+          "skuCategory": "单品",
+          "sourceSkuId": 352,
+          "supplyPrice": "32",
+          "clientSkuKey": "SKU_DRAFT:SOURCE:352",
+          "packageItems": [
+            {
+              "quantity": "",
+              "accessory": ""
+            }
+          ],
+          "skuTotalUnit": 1,
+          "knifeTipAngle": "",
+          "specValueRefs": [
+            {
+              "specId": null,
+              "specName": "尺码",
+              "specValue": "60cmX90cm",
+              "bindingKey": "SPEC_DRAFT:SOURCE:110:263",
+              "parentSpecId": 3001,
+              "sourceSpecId": 110,
+              "goodsSkuSpecId": 110,
+              "sourceSpecValueId": 263,
+              "goodsSkuSpecValueId": 263
+            }
+          ],
+          "liquidCapacity": "",
+          "sensitiveTypes": [],
+          "batteryCapacity": "",
+          "packageListText": "",
+          "skuCategoryType": 1,
+          "skuCategoryUnit": 1,
+          "skuTotalQuantity": 1,
+          "sensitiveAttribute": "否",
+          "skuCategoryQuantity": 1,
+          "skuImageBindingKeys": [
+            "SPEC_DRAFT:SOURCE:110:263",
+            "SPEC:110:263"
+          ],
+          "packageTotalQuantity": "1"
+        },
+        {
+          "id": 371,
+          "width": "45",
+          "height": "5",
+          "images": [],
+          "length": "45",
+          "weight": "450",
+          "barcode": "",
+          "skuCode": "",
+          "skuName": "80X120cm",
+          "codeType": 1,
+          "specText": "80X120cm",
+          "costPrice": "18.24",
+          "netWeight": "",
+          "salePrice": "",
+          "specValues": {
+            "尺码": "80X120cm"
+          },
+          "barcodeType": "EAN",
+          "isSensitive": 0,
+          "knifeLength": "",
+          "packageUnit": "件",
+          "packingList": [],
+          "skuCategory": "单品",
+          "sourceSkuId": 371,
+          "supplyPrice": "56",
+          "clientSkuKey": "SKU_DRAFT:SOURCE:371",
+          "packageItems": [
+            {
+              "quantity": "",
+              "accessory": ""
+            }
+          ],
+          "skuTotalUnit": 1,
+          "knifeTipAngle": "",
+          "specValueRefs": [
+            {
+              "specId": null,
+              "specName": "尺码",
+              "specValue": "80X120cm",
+              "bindingKey": "SPEC_DRAFT:SOURCE:110:300",
+              "parentSpecId": 3001,
+              "sourceSpecId": 110,
+              "goodsSkuSpecId": 110,
+              "sourceSpecValueId": 300,
+              "goodsSkuSpecValueId": 300
+            }
+          ],
+          "liquidCapacity": "",
+          "sensitiveTypes": [],
+          "batteryCapacity": "",
+          "packageListText": "",
+          "skuCategoryType": 1,
+          "skuCategoryUnit": 1,
+          "skuTotalQuantity": 1,
+          "sensitiveAttribute": "否",
+          "skuCategoryQuantity": 1,
+          "skuImageBindingKeys": [
+            "SPEC_DRAFT:SOURCE:110:300",
+            "SPEC:110:300"
+          ],
+          "packageTotalQuantity": "1"
+        }
+      ],
+      "skuSpecs": {
+        "skus": [
+          {
+            "id": 350,
+            "width": "30",
+            "height": "2",
+            "images": [],
+            "length": "40",
+            "weight": "140",
+            "barcode": "",
+            "skuCode": "",
+            "skuName": "40cmX60cm",
+            "codeType": 1,
+            "specText": "40cmX60cm",
+            "costPrice": "4.56",
+            "netWeight": "",
+            "salePrice": "",
+            "specValues": {
+              "尺码": "40cmX60cm"
+            },
+            "barcodeType": "EAN",
+            "isSensitive": 0,
+            "knifeLength": "",
+            "packageUnit": "件",
+            "packingList": [],
+            "skuCategory": "单品",
+            "sourceSkuId": 350,
+            "supplyPrice": "14",
+            "clientSkuKey": "SKU_DRAFT:SOURCE:350",
+            "packageItems": [
+              {
+                "quantity": "",
+                "accessory": ""
+              }
+            ],
+            "skuTotalUnit": 1,
+            "knifeTipAngle": "",
+            "specValueRefs": [
+              {
+                "specId": null,
+                "specName": "尺码",
+                "specValue": "40cmX60cm",
+                "bindingKey": "SPEC_DRAFT:SOURCE:110:261",
+                "parentSpecId": 3001,
+                "sourceSpecId": 110,
+                "goodsSkuSpecId": 110,
+                "sourceSpecValueId": 261,
+                "goodsSkuSpecValueId": 261
+              }
+            ],
+            "liquidCapacity": "",
+            "sensitiveTypes": [],
+            "batteryCapacity": "",
+            "packageListText": "",
+            "skuCategoryType": 1,
+            "skuCategoryUnit": 1,
+            "skuTotalQuantity": 1,
+            "sensitiveAttribute": "否",
+            "skuCategoryQuantity": 1,
+            "skuImageBindingKeys": [
+              "SPEC_DRAFT:SOURCE:110:261",
+              "SPEC:110:261"
+            ],
+            "packageTotalQuantity": "1"
+          },
+          {
+            "id": 351,
+            "width": "40",
+            "height": "2",
+            "images": [],
+            "length": "50",
+            "weight": "200",
+            "barcode": "",
+            "skuCode": "",
+            "skuName": "50cmX80cm",
+            "codeType": 1,
+            "specText": "50cmX80cm",
+            "costPrice": "7.6",
+            "netWeight": "",
+            "salePrice": "",
+            "specValues": {
+              "尺码": "50cmX80cm"
+            },
+            "barcodeType": "EAN",
+            "isSensitive": 0,
+            "knifeLength": "",
+            "packageUnit": "件",
+            "packingList": [],
+            "skuCategory": "单品",
+            "sourceSkuId": 351,
+            "supplyPrice": "23",
+            "clientSkuKey": "SKU_DRAFT:SOURCE:351",
+            "packageItems": [
+              {
+                "quantity": "",
+                "accessory": ""
+              }
+            ],
+            "skuTotalUnit": 1,
+            "knifeTipAngle": "",
+            "specValueRefs": [
+              {
+                "specId": null,
+                "specName": "尺码",
+                "specValue": "50cmX80cm",
+                "bindingKey": "SPEC_DRAFT:SOURCE:110:262",
+                "parentSpecId": 3001,
+                "sourceSpecId": 110,
+                "goodsSkuSpecId": 110,
+                "sourceSpecValueId": 262,
+                "goodsSkuSpecValueId": 262
+              }
+            ],
+            "liquidCapacity": "",
+            "sensitiveTypes": [],
+            "batteryCapacity": "",
+            "packageListText": "",
+            "skuCategoryType": 1,
+            "skuCategoryUnit": 1,
+            "skuTotalQuantity": 1,
+            "sensitiveAttribute": "否",
+            "skuCategoryQuantity": 1,
+            "skuImageBindingKeys": [
+              "SPEC_DRAFT:SOURCE:110:262",
+              "SPEC:110:262"
+            ],
+            "packageTotalQuantity": "1"
+          },
+          {
+            "id": 352,
+            "width": "35",
+            "height": "3",
+            "images": [],
+            "length": "45",
+            "weight": "300",
+            "barcode": "",
+            "skuCode": "",
+            "skuName": "60cmX90cm",
+            "codeType": 1,
+            "specText": "60cmX90cm",
+            "costPrice": "10.26",
+            "netWeight": "",
+            "salePrice": "",
+            "specValues": {
+              "尺码": "60cmX90cm"
+            },
+            "barcodeType": "EAN",
+            "isSensitive": 0,
+            "knifeLength": "",
+            "packageUnit": "件",
+            "packingList": [],
+            "skuCategory": "单品",
+            "sourceSkuId": 352,
+            "supplyPrice": "32",
+            "clientSkuKey": "SKU_DRAFT:SOURCE:352",
+            "packageItems": [
+              {
+                "quantity": "",
+                "accessory": ""
+              }
+            ],
+            "skuTotalUnit": 1,
+            "knifeTipAngle": "",
+            "specValueRefs": [
+              {
+                "specId": null,
+                "specName": "尺码",
+                "specValue": "60cmX90cm",
+                "bindingKey": "SPEC_DRAFT:SOURCE:110:263",
+                "parentSpecId": 3001,
+                "sourceSpecId": 110,
+                "goodsSkuSpecId": 110,
+                "sourceSpecValueId": 263,
+                "goodsSkuSpecValueId": 263
+              }
+            ],
+            "liquidCapacity": "",
+            "sensitiveTypes": [],
+            "batteryCapacity": "",
+            "packageListText": "",
+            "skuCategoryType": 1,
+            "skuCategoryUnit": 1,
+            "skuTotalQuantity": 1,
+            "sensitiveAttribute": "否",
+            "skuCategoryQuantity": 1,
+            "skuImageBindingKeys": [
+              "SPEC_DRAFT:SOURCE:110:263",
+              "SPEC:110:263"
+            ],
+            "packageTotalQuantity": "1"
+          },
+          {
+            "id": 371,
+            "width": "45",
+            "height": "5",
+            "images": [],
+            "length": "45",
+            "weight": "450",
+            "barcode": "",
+            "skuCode": "",
+            "skuName": "80X120cm",
+            "codeType": 1,
+            "specText": "80X120cm",
+            "costPrice": "18.24",
+            "netWeight": "",
+            "salePrice": "",
+            "specValues": {
+              "尺码": "80X120cm"
+            },
+            "barcodeType": "EAN",
+            "isSensitive": 0,
+            "knifeLength": "",
+            "packageUnit": "件",
+            "packingList": [],
+            "skuCategory": "单品",
+            "sourceSkuId": 371,
+            "supplyPrice": "56",
+            "clientSkuKey": "SKU_DRAFT:SOURCE:371",
+            "packageItems": [
+              {
+                "quantity": "",
+                "accessory": ""
+              }
+            ],
+            "skuTotalUnit": 1,
+            "knifeTipAngle": "",
+            "specValueRefs": [
+              {
+                "specId": null,
+                "specName": "尺码",
+                "specValue": "80X120cm",
+                "bindingKey": "SPEC_DRAFT:SOURCE:110:300",
+                "parentSpecId": 3001,
+                "sourceSpecId": 110,
+                "goodsSkuSpecId": 110,
+                "sourceSpecValueId": 300,
+                "goodsSkuSpecValueId": 300
+              }
+            ],
+            "liquidCapacity": "",
+            "sensitiveTypes": [],
+            "batteryCapacity": "",
+            "packageListText": "",
+            "skuCategoryType": 1,
+            "skuCategoryUnit": 1,
+            "skuTotalQuantity": 1,
+            "sensitiveAttribute": "否",
+            "skuCategoryQuantity": 1,
+            "skuImageBindingKeys": [
+              "SPEC_DRAFT:SOURCE:110:300",
+              "SPEC:110:300"
+            ],
+            "packageTotalQuantity": "1"
+          }
+        ],
+        "sizeCharts": [],
+        "specColumns": [
+          "尺码"
+        ],
+        "sizeChartGroups": []
+      },
+      "specImages": [],
+      "replacementImages": [
+        {
+          "skuKey": "SPEC_DRAFT:SOURCE:110:261",
+          "sortNo": 1,
+          "bizType": "MOCKUP_TEMPLATE",
+          "imageType": "SKU_PREVIEW",
+          "psdFileId": 3019,
+          "sceneCode": "MOCKUP_TEMPLATE_PREVIEW",
+          "needMockup": true,
+          "sliceIndex": 1,
+          "templateId": 2040,
+          "imageSource": "CUSTOM_TEMPLATE",
+          "templateKey": "merchant-template-2040",
+          "targetSpecKey": "尺码-40cmX60cm",
+          "sourceObjectKey": "v2/mockup/template-preview/2026/10/22/c76c7c42-e2d7-4b36-8539-0e558b26fb0d.png"
+        },
+        {
+          "skuKey": "SPEC_DRAFT:SOURCE:110:262",
+          "sortNo": 2,
+          "bizType": "MOCKUP_TEMPLATE",
+          "imageType": "SKU_PREVIEW",
+          "psdFileId": 3019,
+          "sceneCode": "MOCKUP_TEMPLATE_PREVIEW",
+          "needMockup": true,
+          "sliceIndex": 2,
+          "templateId": 2040,
+          "imageSource": "CUSTOM_TEMPLATE",
+          "templateKey": "merchant-template-2040",
+          "targetSpecKey": "尺码-50cmX80cm",
+          "sourceObjectKey": "v2/mockup/template-preview/2026/10/22/6d3ebb58-b214-4bfb-9dbd-597873aea455.png"
+        },
+        {
+          "skuKey": "SPEC_DRAFT:SOURCE:110:263",
+          "sortNo": 3,
+          "bizType": "MOCKUP_TEMPLATE",
+          "imageType": "SKU_PREVIEW",
+          "psdFileId": 3019,
+          "sceneCode": "MOCKUP_TEMPLATE_PREVIEW",
+          "needMockup": true,
+          "sliceIndex": 3,
+          "templateId": 2040,
+          "imageSource": "CUSTOM_TEMPLATE",
+          "templateKey": "merchant-template-2040",
+          "targetSpecKey": "尺码-60cmX90cm",
+          "sourceObjectKey": "v2/mockup/template-preview/2026/10/22/a6bf2bf0-00d9-4b6e-8bcc-be35e9ce5183.png"
+        },
+        {
+          "skuKey": "SPEC_DRAFT:SOURCE:110:300",
+          "sortNo": 4,
+          "bizType": "MOCKUP_TEMPLATE",
+          "imageType": "SKU_PREVIEW",
+          "psdFileId": 3019,
+          "sceneCode": "MOCKUP_TEMPLATE_PREVIEW",
+          "needMockup": true,
+          "sliceIndex": 4,
+          "templateId": 2040,
+          "imageSource": "CUSTOM_TEMPLATE",
+          "templateKey": "merchant-template-2040",
+          "targetSpecKey": "尺码-80X120cm",
+          "sourceObjectKey": "v2/mockup/template-preview/2026/10/22/65fdebfc-1b52-4a92-806f-b9b3165091a9.png"
+        }
+      ]
+    },
+    "updateTime": "2026-10-22 16:24:54"
+  }
+}
