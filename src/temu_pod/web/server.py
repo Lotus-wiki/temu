@@ -487,6 +487,17 @@ def _match(method: str, path: str):
     return None
 
 
+class _LocalHTTPServer(ThreadingHTTPServer):
+    """只给本机用的服务。
+
+    allow_reuse_address 必须关掉:Windows 上 SO_REUSEADDR 的语义不是"复用 TIME_WAIT",
+    而是允许第二个进程**直接抢走**正在监听的端口。开着它,重复执行 `serve` 会"启动成功"
+    却把页面接到另一个实例上,或者上一份进程悄悄接管,排查起来极其费劲。
+    """
+
+    allow_reuse_address = False
+
+
 def create_server(
     *, context: ServerContext, host: str = "127.0.0.1", port: int = 8765
 ) -> ThreadingHTTPServer:
@@ -494,6 +505,6 @@ def create_server(
         raise ValueError(f"只能监听本机回环地址,收到 {host!r}")
 
     handler_class = type("BoundHandler", (Handler,), {"context": context})
-    httpd = ThreadingHTTPServer((host, port), handler_class)
+    httpd = _LocalHTTPServer((host, port), handler_class)
     httpd.daemon_threads = True
     return httpd

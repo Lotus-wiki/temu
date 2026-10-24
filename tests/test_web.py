@@ -252,6 +252,37 @@ def test_server_refuses_non_loopback_host(tmp_path):
         )
 
 
+def test_second_server_on_same_port_is_refused(tmp_path):
+    """Windows 上 SO_REUSEADDR 会让第二个实例静默抢端口:必须显式关掉并报错。"""
+    context = ServerContext(
+        reports=ReportStore(tmp_path / "r.db"),
+        settings=SettingsStore(tmp_path / "s.db"),
+    )
+    first = create_server(port=0, context=context)
+    port = first.server_address[1]
+    try:
+        with pytest.raises(OSError, match="端口"):
+            create_server(port=port, context=context)
+    finally:
+        first.server_close()
+
+
+def test_serve_command_reports_port_in_use(tmp_path, monkeypatch, capsys):
+    """端口占用要给人话,不能甩一堆 traceback。"""
+    from temu_pod import cli
+
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(cli, "_make_client", lambda: _scripted_client([]))
+
+    def busy(**_kwargs):
+        raise OSError(10048, "地址已被占用")
+
+    monkeypatch.setattr(cli, "create_server", busy)
+    assert cli.main(["serve"]) == 1
+    err = capsys.readouterr().err
+    assert "端口" in err and "已经被占用" in err
+
+
 def test_responses_never_leak_tokens(web):
     job_id = web.reports.create_job(96, 1208, "p.png")
     web.reports.record(job_id, phase="WAIT_PUBLISH", task_id=20562)
@@ -605,6 +636,7 @@ def test_serve_command_starts_and_stops(tmp_path, monkeypatch, capsys):
     class FakeHTTPD:
         def __init__(self, *, host, port, context):
             captured.update(host=host, port=port, context=context)
+            self.server_address = (host, port)
 
         def serve_forever(self):
             raise KeyboardInterrupt
@@ -635,8 +667,8 @@ def test_serve_marks_stale_running_batches(tmp_path, monkeypatch, capsys):
     reports.update_batch(batch_id, status="RUNNING")
 
     class FakeHTTPD:
-        def __init__(self, **_kw):
-            pass
+        def __init__(self, *, host, port, **_kw):
+            self.server_address = (host, port)
 
         def serve_forever(self):
             raise KeyboardInterrupt

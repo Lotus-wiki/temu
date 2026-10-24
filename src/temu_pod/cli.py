@@ -252,8 +252,18 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         pattern_dir=data_dir() / "uploads",
         client_factory=_make_client,
     )
-    httpd = create_server(host="127.0.0.1", port=args.port, context=context)
-    print(f"打开 http://127.0.0.1:{args.port}/  (Ctrl+C 退出)", flush=True)
+    try:
+        httpd = create_server(host="127.0.0.1", port=args.port, context=context)
+    except OSError as exc:
+        runner.shutdown()
+        print(
+            f"端口 {args.port} 已经被占用(可能上一个 serve 还在跑)。"
+            f"换个端口:python -m temu_pod serve --port {args.port + 1}\n"
+            f"原始错误: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"打开 http://127.0.0.1:{httpd.server_address[1]}/  (Ctrl+C 退出)", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
