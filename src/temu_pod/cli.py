@@ -26,7 +26,7 @@ def _make_client() -> CnClient:
     store = Store(db_path())
     tokens = store.load_tokens(_DEFAULT_ACCOUNT)
     if tokens is None:
-        raise SystemExit("未找到 token,请先运行:python -m temu_pod login --token-json <文件>")
+        raise SystemExit("未找到 token,请先运行:temu-pod login --token-json <文件>")
 
     def save(new_tokens: Tokens) -> None:
         store.save_tokens(_DEFAULT_ACCOUNT, new_tokens)
@@ -139,7 +139,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     print(f"job={result.job_id} task={result.task_id} 阶段={result.phase}")
     if result.publish_ready:
         print("套图完成,等待发布。确认无误后执行:")
-        print(f"  python -m temu_pod publish --job-id {result.job_id} --confirm-publish")
+        print(f"  temu-pod publish --job-id {result.job_id} --confirm-publish")
     else:
         print("任务未到待发布状态,请运行 status 查看详情。")
     return 0
@@ -258,7 +258,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         runner.shutdown()
         print(
             f"端口 {args.port} 已经被占用(可能上一个 serve 还在跑)。"
-            f"换个端口:python -m temu_pod serve --port {args.port + 1}\n"
+            f"换个端口:temu-pod serve --port {args.port + 1}\n"
             f"原始错误: {exc}",
             file=sys.stderr,
         )

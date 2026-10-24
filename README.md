@@ -18,8 +18,13 @@ Temu 全托管 POD 自动上架系统的本地工具层。当前阶段:**命令�
 ## 快速开始
 
 ```bash
-uv sync
+cd E:/AI/temu-pod      # 必须在项目目录里执行:uv 靠 pyproject.toml 找到本项目
+uv sync                # 首次或依赖变化后执行,会生成 .venv 与 temu-pod 命令
 ```
+
+> **在别的目录下运行 `uv run python -m temu_pod` 会报 `No module named temu_pod`。**
+> 那不是装坏了:uv 找不到 `pyproject.toml` 时会退回一个空的托管解释器。两种解法:
+> 先 `cd` 到项目目录,或者用 `uv run --project E:/AI/temu-pod ...`。
 
 ### 1. 导入 token
 
@@ -32,7 +37,7 @@ localStorage.getItem("taojin_auth")
 把输出的整段 JSON 保存为本地文件(例如 `tok.json`),然后:
 
 ```bash
-uv run python -m temu_pod login --token-json tok.json
+uv run temu-pod login --token-json tok.json
 ```
 
 token 存在本地 SQLite(`data/temu-pod.db`),不会外传。access token 会在到期前
@@ -41,8 +46,8 @@ token 存在本地 SQLite(`data/temu-pod.db`),不会外传。access token 会在
 ### 2. 查询商品(只读)
 
 ```bash
-uv run python -m temu_pod goods 96
-uv run python -m temu_pod goods 96 --preset-id 1208
+uv run temu-pod goods 96
+uv run temu-pod goods 96 --preset-id 1208
 ```
 
 输出商品标题、类目、店铺、可用模板(轮播/SKU 预览图数量)、SKU 规格列与取值;
@@ -51,7 +56,7 @@ uv run python -m temu_pod goods 96 --preset-id 1208
 ### 3. 上传图案并提交(写到"待发布"为止)
 
 ```bash
-uv run python -m temu_pod run --goods-id 96 --preset-id 1208 \
+uv run temu-pod run --goods-id 96 --preset-id 1208 \
   --pattern files/1.png --base-title "化妆包"
 ```
 
@@ -61,13 +66,13 @@ uv run python -m temu_pod run --goods-id 96 --preset-id 1208 \
 先检查渲染:
 
 ```bash
-uv run python -m temu_pod status --job-id 1
+uv run temu-pod status --job-id 1
 ```
 
 ### 4. 启动本地网页
 
 ```bash
-uv run python -m temu_pod serve
+uv run temu-pod serve
 ```
 
 打开 http://127.0.0.1:8765/ ,三个标签页:
@@ -84,7 +89,7 @@ uv run python -m temu_pod serve
 ### 5. 发布(真实对外动作)
 
 ```bash
-uv run python -m temu_pod publish --job-id 1 --confirm-publish
+uv run temu-pod publish --job-id 1 --confirm-publish
 ```
 
 必须显式加 `--confirm-publish`,否则直接拒绝、一个请求都不发。已上架成功的 job
@@ -107,7 +112,7 @@ uv run python -m temu_pod publish --job-id 1 --confirm-publish
 默认 `<仓库>/data`,可用环境变量覆盖(便于打包到其它机器):
 
 ```bash
-TEMU_POD_DATA_DIR=D:/temu-pod-data uv run python -m temu_pod goods 96
+TEMU_POD_DATA_DIR=D:/temu-pod-data uv run temu-pod goods 96
 ```
 
 ## 测试
