@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 import httpx
 import pytest
-from helpers import _tiny_png
+from helpers import _fixture, _tiny_png, make_client
 from test_pipeline import _scripted_client
 
 from temu_pod.reports import ReportStore
@@ -148,6 +148,13 @@ def test_frontend_keeps_unsaved_config_when_switching_tabs():
     assert 'if (name === "config" && state.config === null) loadConfig();' in source
 
 
+def test_frontend_asks_server_which_skus_are_in_the_preset():
+    """勾选面板必须带 presetId,否则平台 SKU 多于预设时看不出哪些发不出去。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "/skus?presetId=" in source
+    assert "预设未包含" in source
+
+
 def test_frontend_publish_sends_exact_confirm():
     """发布按钮必须带 user 确认 + 精确的 confirm 串。"""
     source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
@@ -207,6 +214,52 @@ def test_goods_skus_lists_platform_skus(web):
     sku = body["skus"][0]
     assert sku["skuName"] == "22cmX15cm"
     assert sku["specValues"][0]["specValue"] == "22cmX15cm"
+    assert "inPreset" not in sku  # 没传 presetId 就不做预设比对
+
+
+def test_goods_skus_marks_which_are_in_the_preset(tmp_path):
+    """平台有 10 个 SKU 但预设只有 4 个时,页面必须能区分,否则勾了会在提交前才报错。
+
+    shelf/init 不读 presetId,这里用一个返回多 SKU 的夹具 + 预设夹具(1 个 SKU)
+    模拟"平台 SKU 多于预设 SKU"。
+    """
+    init_data = _scripted_client_init()
+    init_data["skuSpecs"]["skus"] = [
+        *init_data["skuSpecs"]["skus"],
+        {
+            **init_data["skuSpecs"]["skus"][0],
+            "id": 999,
+            "skuName": "另一尺寸",
+        },
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/merchant/selection/shelf/init"):
+            return httpx.Response(200, json={"code": 0, "data": init_data})
+        if path.endswith("/merchant/selection/shelf/preset/detail"):
+            return httpx.Response(200, json=_fixture_json("preset_detail.response.json"))
+        raise AssertionError(f"未编排的请求:{request.url}")
+
+    context = ServerContext(
+        reports=ReportStore(tmp_path / "r.db"),
+        settings=SettingsStore(tmp_path / "s.db"),
+        client_factory=lambda: make_client(handler),
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        body = httpx.get(f"{base}/api/goods/96/skus", params={"presetId": 1208}).json()
+        by_id = {sku["id"]: sku for sku in body["skus"]}
+        assert by_id[330]["inPreset"] is True
+        assert by_id[999]["inPreset"] is False
+        assert body["presetSkuIds"] == [330]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
 
 
 # ---- 安全闸 ----
@@ -293,6 +346,17 @@ def test_responses_never_leak_tokens(web):
 
 
 # ---- Task 7:写接口 ----
+
+
+def _fixture_json(name: str) -> dict:
+    return _fixture(name)
+
+
+def _scripted_client_init() -> dict:
+    """夹具里的 shelf/init 内层 data,深拷贝后供用例改造。"""
+    import copy
+
+    return copy.deepcopy(_fixture("shelf_init.response.json")["data"])
 
 
 def _poll_batch(base: str, batch_id: int, timeout_s: float = 20) -> dict:
@@ -477,7 +541,7 @@ def test_config_save_roundtrip(web):
     payload = {
         "title": {"prefix": "【JIT】", "suffix": "", "blockedWords": ["测试"]},
         "categories": [
-            {"key": "地垫", "goodsId": 96, "presetId": 1208, "storeIds": [1216], "skuIds": [330]}
+            {"key": "化妆包", "goodsId": 96, "presetId": 1208, "storeIds": [1216], "skuIds": [330]}
         ],
     }
     response = httpx.put(f"{web.base}/api/config", json=payload)

@@ -26,7 +26,7 @@ def test_round_trip(tmp_path):
     store = SettingsStore(tmp_path / "s.db")
     config = AppConfig(
         title=TitleRules(prefix="【JIT】", blocked_words=("促销", "包邮")),
-        categories=(CategoryMap("地垫", 96, 1208, (1216,), (330, 331, 332, 333)),),
+        categories=(CategoryMap("化妆包", 96, 1208, (1216,), (330, 331, 332, 333)),),
     )
     store.save(config)
     assert store.load() == config
@@ -34,26 +34,26 @@ def test_round_trip(tmp_path):
 
 def test_sku_ids_empty_means_all_platform_skus(tmp_path):
     store = SettingsStore(tmp_path / "s.db")
-    store.save(AppConfig(categories=(CategoryMap("地垫", 96, 1208),)))
+    store.save(AppConfig(categories=(CategoryMap("化妆包", 96, 1208),)))
     assert store.load().sku_ids_for(96) is None  # 不筛选
     assert store.load().sku_ids_for(999) is None  # 未配置的 goods 也不筛选
 
 
 def test_sku_ids_subset_is_picked_up():
-    config = AppConfig(categories=(CategoryMap("地垫", 96, 1208, (), (330, 332)),))
+    config = AppConfig(categories=(CategoryMap("化妆包", 96, 1208, (), (330, 332)),))
     assert config.sku_ids_for(96) == (330, 332)
 
 
 def test_validate_rejects_non_positive_sku_id():
-    config = AppConfig(categories=(CategoryMap("地垫", 96, 1208, (), (0,)),))
+    config = AppConfig(categories=(CategoryMap("化妆包", 96, 1208, (), (0,)),))
     assert any("SKU" in problem for problem in validate_config(config))
 
 
 def test_validate_rejects_duplicate_category_and_goods():
     config = AppConfig(
         categories=(
-            CategoryMap("地垫", 96, 1208),
-            CategoryMap("地垫", 96, 1209),
+            CategoryMap("化妆包", 96, 1208),
+            CategoryMap("化妆包", 96, 1209),
         )
     )
     problems = validate_config(config)
@@ -71,13 +71,13 @@ def test_from_dict_keeps_valid_categories_around_bad_ones():
     config = AppConfig.from_dict(
         {
             "categories": [
-                {"key": "地垫", "goodsId": 96, "presetId": 1208, "skuIds": [330]},
+                {"key": "化妆包", "goodsId": 96, "presetId": 1208, "skuIds": [330]},
                 {"key": "坏的", "goodsId": "abc"},
                 {"key": "地毯", "goodsId": "97", "presetId": "1209"},
             ]
         }
     )
-    assert [c.key for c in config.categories] == ["地垫", "地毯"]
+    assert [c.key for c in config.categories] == ["化妆包", "地毯"]
     assert config.categories[1].goods_id == 97
     assert config.categories[0].sku_ids == (330,)
 
@@ -85,7 +85,7 @@ def test_from_dict_keeps_valid_categories_around_bad_ones():
 def test_corrupt_json_falls_back_to_default_without_overwriting(tmp_path):
     path = tmp_path / "s.db"
     store = SettingsStore(path)
-    store.save(AppConfig(categories=(CategoryMap("地垫", 96, 1208),)))
+    store.save(AppConfig(categories=(CategoryMap("化妆包", 96, 1208),)))
 
     conn = sqlite3.connect(path)
     conn.execute("UPDATE app_config SET value='not json' WHERE key='app'")
@@ -104,12 +104,12 @@ def test_corrupt_json_falls_back_to_default_without_overwriting(tmp_path):
 def test_to_dict_uses_camel_case_for_the_web_layer():
     config = AppConfig(
         title=TitleRules(blocked_words=("促销",)),
-        categories=(CategoryMap("地垫", 96, 1208, (1216,), (330,)),),
+        categories=(CategoryMap("化妆包", 96, 1208, (1216,), (330,)),),
     )
     data = config.to_dict()
     assert data["title"]["blockedWords"] == ["促销"]
     assert data["categories"][0] == {
-        "key": "地垫",
+        "key": "化妆包",
         "goodsId": 96,
         "presetId": 1208,
         "storeIds": [1216],

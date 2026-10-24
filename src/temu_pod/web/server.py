@@ -234,34 +234,54 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def _get_goods_skus(self, params: dict, query: dict) -> None:
-        """实时拉平台 SKU 列表,给配置页勾选用;只读,不落库。"""
+        """实时拉平台 SKU 列表,给配置页勾选用;只读,不落库。
+
+        带上 ?presetId= 时会额外比对预设快照里的 SKU:平台 SKU 可能比预设多
+        (地垫就是 10 个对 4 个),勾了预设里没有的会在提交前才报错,所以这里先标出来。
+        """
         goods_id = int(params["goods_id"])
+        preset_id = _optional_positive_int(query, "presetId")
         client = self.context.make_client()
         try:
             init = client.get_shelf_init(goods_id)
+            preset_sku_ids: list[int] | None = None
+            if preset_id is not None:
+                preset = client.get_preset_detail(preset_id, goods_id)
+                preset_sku_ids = [
+                    sku_id
+                    for sku_id in (
+                        _sku_id_from_snapshot(item)
+                        for item in (preset.sku_snapshot or {}).get("skus") or []
+                    )
+                    if sku_id is not None
+                ]
         finally:
             client.close()
-        self._send_json(
-            {
-                "goodsId": goods_id,
-                "skus": [
-                    {
-                        "id": sku.id,
-                        "skuName": sku.sku_name,
-                        "supplyPrice": sku.supply_price,
-                        "length": sku.length,
-                        "width": sku.width,
-                        "height": sku.height,
-                        "weight": sku.weight,
-                        "specValues": [
-                            {"specName": value.spec_name, "specValue": value.spec_value}
-                            for value in sku.spec_values
-                        ],
-                    }
-                    for sku in init.sku.skus
+
+        payload_skus = []
+        for sku in init.sku.skus:
+            item = {
+                "id": sku.id,
+                "skuName": sku.sku_name,
+                "supplyPrice": sku.supply_price,
+                "length": sku.length,
+                "width": sku.width,
+                "height": sku.height,
+                "weight": sku.weight,
+                "specValues": [
+                    {"specName": value.spec_name, "specValue": value.spec_value}
+                    for value in sku.spec_values
                 ],
             }
-        )
+            if preset_sku_ids is not None:
+                item["inPreset"] = sku.id in preset_sku_ids
+            payload_skus.append(item)
+
+        body: dict[str, Any] = {"goodsId": goods_id, "skus": payload_skus}
+        if preset_sku_ids is not None:
+            body["presetId"] = preset_id
+            body["presetSkuIds"] = preset_sku_ids
+        self._send_json(body)
 
     def _get_run(self, params: dict, query: dict) -> None:
         batch_id = int(params["id"])
@@ -429,6 +449,30 @@ def _positive_int(value: Any, field: str) -> int:
     if number <= 0:
         raise _ApiError(HTTPStatus.BAD_REQUEST, f"{field} 必须是正整数")
     return number
+
+
+def _optional_positive_int(query: dict, field: str) -> int | None:
+    raw = (query.get(field) or [""])[0]
+    if not raw:
+        return None
+    return _positive_int(raw, field)
+
+
+def _sku_id_from_snapshot(item: Any) -> int | None:
+    """预设快照里的 SKU 是原始 JSON,id 可能是数字也可能是字符串。"""
+    if not isinstance(item, dict):
+        return None
+    return _positive_int_or_none(item.get("id"))
+
+
+def _positive_int_or_none(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
 
 
 def _int_tuple(value: Any) -> tuple[int, ...] | None:

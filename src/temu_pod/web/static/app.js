@@ -19,6 +19,7 @@ const state = {
   pollTimer: null,
   skuGoodsId: null,
   skuSelected: new Set(),
+  skuOutside: new Set(),  // 平台有、预设里没有的 SKU:选了也发不出去
 };
 
 // ---- 基础设施 ----
@@ -330,12 +331,30 @@ function renderCategories() {
 async function loadSkus(category) {
   setStatus(`正在拉取 goods ${category.goodsId} 的 SKU…`);
   try {
-    const body = await api(`/api/goods/${category.goodsId}/skus`);
+    const body = await api(
+      `/api/goods/${category.goodsId}/skus?presetId=${encodeURIComponent(category.presetId)}`
+    );
     state.skuGoodsId = category.goodsId;
-    state.skuSelected = new Set(category.skuIds || []);
-    document.getElementById("sku-title").textContent =
-      `${category.key} · goods ${category.goodsId} 共 ${body.skus.length} 个 SKU;` +
-      "全不勾 = 发全部";
+    state.skuOutside = new Set(
+      body.skus.filter((sku) => sku.inPreset === false).map((sku) => sku.id)
+    );
+    // 老配置里可能存着预设已剔除的 SKU:载入时直接忽略,别让人以为它还有效
+    state.skuSelected = new Set(
+      (category.skuIds || []).filter((id) => !state.skuOutside.has(id))
+    );
+
+    const inPreset = body.skus.filter((sku) => sku.inPreset !== false).length;
+    const outside = body.skus.length - inPreset;
+    let title =
+      `${category.key} · goods ${category.goodsId} 共 ${body.skus.length} 个 SKU,` +
+      `其中 ${inPreset} 个在预设 ${category.presetId} 里`;
+    if (outside > 0) {
+      // 预设里没有的 SKU 提交时会报错,必须在勾选前就说清楚
+      title +=
+        `;另外 ${outside} 个标了「预设未包含」,` +
+        "要先在平台侧把 SKU 加进预设,本地才能发";
+    }
+    document.getElementById("sku-title").textContent = title + "。全不勾 = 发全部";
     renderSkus(body.skus);
     setStatus("");
   } catch (err) {
@@ -366,6 +385,12 @@ function renderSkus(skus) {
         ` · ${sku.supplyPrice ?? "-"} 元 · ${sku.length}×${sku.width}×${sku.height} · ${sku.weight}g`
       )
     );
+    if (sku.inPreset === false) {
+      row.classList.add("outside");
+      label.append(el("span", "sku-warn", " · 预设未包含"));
+      // 禁用勾选,免得选完点应用才发现发不出去
+      checkbox.disabled = true;
+    }
     row.append(label);
     return row;
   });
@@ -381,6 +406,15 @@ function applySku() {
     (item) => item.goodsId === state.skuGoodsId
   );
   if (!category) return;
+  const outside = [...state.skuSelected].filter((id) => state.skuOutside.has(id));
+  if (outside.length) {
+    setStatus(
+      `有 ${outside.length} 个 SKU 不在预设 ${category.presetId} 里(${outside.join(",")}),` +
+        "发不出去;先在平台侧把它们加进预设",
+      "error"
+    );
+    return;
+  }
   category.skuIds = [...state.skuSelected];
   renderCategories();
   setStatus(`已为 ${category.key} 选择 ${category.skuIds.length} 个 SKU(记得保存配置)`, "ok");

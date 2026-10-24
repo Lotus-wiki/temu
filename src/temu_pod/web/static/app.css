@@ -185,6 +185,8 @@ button.danger { color: var(--bad); }
 
 .skus .sku-name { font-weight: 600; }
 .skus .sku-meta { color: var(--muted); font-size: 12px; }
+.skus li.outside { color: var(--muted); }
+.skus .sku-warn { color: var(--bad); font-size: 12px; }
 
 .batches li {
   border: 1px solid var(--line);
