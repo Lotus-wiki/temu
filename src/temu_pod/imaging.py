@@ -210,6 +210,67 @@ def find_rug_quad(mask: np.ndarray) -> list[tuple[int, int]]:
     return _corner_points(xy)
 
 
+def expand_rug_mask(mask: np.ndarray, border_width: int) -> np.ndarray:
+    """把地毯轮廓向外扩一圈,把滚边外侧的暗槽并进来。
+
+    纯白阈值抠出的掩码止于滚边的受光高光:暗槽亮度只有几十,过不了阈值,
+    所以落在掩码外面。但暗槽是地毯自己的立体侧面,属于产品轮廓——不并进来,
+    成品会比照片里的地毯小一整圈,四周贴不齐。
+    """
+    if border_width <= 0:
+        return mask.copy()
+    # 背景像素到最近地毯像素的距离;离地毯不超过 border_width 的背景并入地毯
+    return mask | (distance_to_background(~mask) <= border_width)
+
+
+def distance_to_background(mask: np.ndarray) -> np.ndarray:
+    """每个前景像素到最近背景像素的欧氏距离;背景像素本身返回 0。
+
+    两遍扫描的 chamfer 距离变换:正向扫左上/上/右上,反向扫右下/下/左下,
+    对角步长取 √2。对腐蚀/膨胀用途来说精度足够,而且不需要 scipy。
+
+    顺序扫描没法用 `np.minimum` 表达"当前值依赖刚更新过的邻居",所以按行做
+    前向/后向传播,行内再用前缀/后缀最小值一次算完。
+    """
+    mask = mask.astype(bool)
+    if mask.size == 0:
+        return np.zeros(mask.shape, dtype=np.float64)
+    height, width = mask.shape
+    diagonal = float(2 ** 0.5)
+    distance = np.where(mask, np.inf, 0.0)
+    columns = np.arange(width, dtype=np.float64)
+
+    def forward(row: np.ndarray) -> np.ndarray:
+        # 行内递推 d[x] = min(d[x], d[x-1] + 1) 等价于
+        # d[x] = min_j(d[j] + x - j) = x + min_j(d[j] - j),取前缀最小值即可
+        return np.minimum(row, columns + np.minimum.accumulate(row - columns))
+
+    def backward(row: np.ndarray) -> np.ndarray:
+        # 反向同理:d[x] = min_j(d[j] + j - x) = -x + min_j(d[j] + j),后缀最小值
+        flipped = np.minimum.accumulate((row + columns)[::-1])[::-1]
+        return np.minimum(row, flipped - columns)
+
+    for y in range(height):
+        row = distance[y]
+        if y > 0:
+            above = distance[y - 1]
+            row = np.minimum(row, above + 1.0)
+            row[1:] = np.minimum(row[1:], above[:-1] + diagonal)
+            row[:-1] = np.minimum(row[:-1], above[1:] + diagonal)
+        distance[y] = forward(row)
+
+    for y in range(height - 1, -1, -1):
+        row = distance[y]
+        if y < height - 1:
+            below = distance[y + 1]
+            row = np.minimum(row, below + 1.0)
+            row[1:] = np.minimum(row[1:], below[:-1] + diagonal)
+            row[:-1] = np.minimum(row[:-1], below[1:] + diagonal)
+        distance[y] = backward(row)
+
+    return np.where(mask, distance, 0.0)
+
+
 def measure_border_width(rgb: np.ndarray, mask: np.ndarray) -> int:
     """量地毯包边(滚边)的宽度,单位是场景图原图像素;量不出来返回 0。
 

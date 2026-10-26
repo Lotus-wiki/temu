@@ -20,7 +20,12 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from temu_pod.config import TEMPLATE_SLICE_SIZE
-from temu_pod.imaging import ImageQualityError
+from temu_pod.imaging import (
+    ImageQualityError,
+    distance_to_background,
+    expand_rug_mask,
+    find_rug_quad,
+)
 
 # 顶层压边的 alpha 上限:真实样本最外圈 alpha 就是 64
 EDGE_SHADOW_MAX_ALPHA = 64
@@ -83,31 +88,38 @@ def build_slice(
     `quad` 用场景图原图像素坐标,这里统一缩放到 `size` 见方;返回顺序与真实样本的
     assets[] 一致(预览、背景、底层、蒙版、顶层)。
 
-    `border_width` 是地毯包边(滚边)的宽度,用场景图原图像素。给了就把图案的
-    铺贴范围往里缩这么多,让背景层里的立体滚边露出来;不给则图案铺到毯边。
+    `border_width` 是地毯包边(滚边)的宽度,用场景图原图像素。给了就把地毯
+    轮廓向外扩这么多(把滚边外侧的暗槽并进产品),图案铺满整张地毯,滚边的
+    受光起伏转成阴影层叠在图案上,保住立体感。不给则按白掩码当轮廓。
     """
     source = _as_rgb_image(scene)
     source_mask = _as_mask(mask, source.size)
+    quad = list(quad)
+    # 纯白掩码止于滚边高光,暗槽在地毯外面。滚边是产品自己的立体侧面,必须
+    # 并进轮廓,否则成品比照片里的地毯小一圈,四周贴不齐。
+    if border_width:
+        source_mask = expand_rug_mask(source_mask, border_width)
+        # 四角得跟着新轮廓重算:透视四边形还是旧的小轮廓,扩出来的那一圈
+        # 就落在四边形外面,铺不上图案(预览里会是一圈黑边)。
+        quad = find_rug_quad(source_mask)
     corners = _scaled_quad(quad, source.size, size)
     _reject_degenerate_quad(corners)
 
     background = source.resize((size, size), Image.LANCZOS).convert("RGBA")
     rug_alpha = _resize_mask(source_mask, (size, size))
-    # 图案只铺到滚边内侧:滚边是地毯的工艺立体结构,盖住就成了一块平布
-    pattern_alpha = rug_alpha
-    if border_width:
-        pattern_alpha = _inset_mask(rug_alpha, size, border_width, source.size)
 
     base = _white_with_alpha(rug_alpha)
-    mask_image = _white_with_alpha(pattern_alpha)
-    # 有滚边时不叠阴影:滚边本身(背景层里的暗槽+高光+缓坡)就是工艺的立体
-    # 表达,再压一圈深灰只会把图案边缘糊脏。没滚边才需要阴影补立体感。
-    # 资产结构必须保持 5 张,有滚边时给一张全透明的阴影层。
-    if border_width:
-        edge = _transparent(size)
-    else:
-        edge = _edge_shadow(rug_alpha, size)
-    preview = _render_preview(background, pattern_alpha, corners, pattern, size, edge)
+    # 图案铺满整张地毯(含滚边),滚边的立体感改由阴影层提供
+    mask_image = _white_with_alpha(rug_alpha)
+    preview = _render_preview(background, rug_alpha, corners, pattern, size)
+    # 阴影按"叠完之后等于原图那圈的明暗"反算 alpha,预览与照片的立体感一致
+    edge = _edge_shadow(
+        rug_alpha,
+        size,
+        rim_lightness=_scaled_rim(source, source_mask, border_width, size),
+        pattern_luminance=_pattern_luminance(preview),
+    )
+    preview = _overlay_edge(preview, edge)
 
     return [
         SliceAsset("preview_01", "preview", preview),
@@ -178,20 +190,50 @@ def _white_with_alpha(alpha: np.ndarray) -> Image.Image:
     return Image.fromarray(array, mode="RGBA")
 
 
-def _transparent(size: int) -> Image.Image:
-    """全透明的占位层。平台切片 JSON 固定引用 5 张资产,不能少传。"""
-    return Image.new("RGBA", (size, size), (0, 0, 0, 0))
-
-
-def _edge_shadow(alpha: np.ndarray, size: int) -> Image.Image:
+def _edge_shadow(
+    alpha: np.ndarray,
+    size: int,
+    rim_lightness: np.ndarray | None = None,
+    pattern_luminance: np.ndarray | None = None,
+) -> Image.Image:
     """贴边压边:贴地毯边缘叠几圈同心实线,alpha 按 `EDGE_SHADOW_BANDS` 分档。
 
     真实样本(`layer_01_003`)的 alpha 直方图是几个尖峰(4/12/24/41/64),不是
     连续渐变——压边由若干圈线叠成,模拟编织地毯的层叠厚度。所以这里按**到边缘
     的像素距离**分档着色:第 k 次腐蚀剩下的像素,就是离边缘至少 k 像素的区域。
 
+    `rim_lightness` / `pattern_luminance` 是"有滚边"路径要用的两张图,与
+    `size×size` 切片同尺寸:
+    - `rim_lightness`:滚边那一圈相对毯面的**明暗倍率**(0..1,其余位置 1.0);
+    - `pattern_luminance`:铺好图案后该处的亮度(0..255)。
+    给了这两个就不再用上面的分档,而是按"叠完之后亮度 = 255 × 倍率"反算
+    alpha:`a = 255·(P − 255·ratio)/(P − 36)`,P 是图案亮度、36 是阴影底色。
+    目标按**白色**算(滚边和毯面同是白料),所以对饱和的图案色只做适度压暗,
+    不会把彩色图案压成一条脏黑边。
+
     压边**只在地毯内侧**:毯外 alpha 恒为 0,否则会在场景上糊一圈脏边。
     """
+    if rim_lightness is not None:
+        ratio = np.asarray(rim_lightness, dtype=np.float32)
+        source = np.asarray(pattern_luminance, dtype=np.float32)
+        # 滚边色是**白**的(和毯面同料),所以目标亮度要相对"白"来算:
+        #   L = 255·ratio
+        # 直接拿图案亮度乘倍率,饱和色会被压成脏深色,滚边变成一条突兀的黑边。
+        # 按白色算出来的目标更高,图案在该处只被适度压暗,读起来仍是"一条白边
+        # 的暗槽",与照片观感一致。
+        target = 255.0 * ratio
+        floor = float(_EDGE_SHADOW_RGB[0])
+        # 合成公式 a = 255·(P − L)/(P − 36);P 低于目标时说明图案本身比滚边暗,
+        # 不再压(alpha 为 0),否则会把深色图案压成纯黑。
+        span = np.maximum(source - floor, 1.0)
+        alpha_map = np.clip((source - target) * 255.0 / span, 0.0, 255.0)
+        alpha_map = np.where(alpha, alpha_map, 0.0)
+        height, width_px = alpha.shape
+        array = np.zeros((height, width_px, 4), dtype=np.uint8)
+        array[:, :, :3] = _EDGE_SHADOW_RGB
+        array[:, :, 3] = alpha_map.round().astype(np.uint8)
+        return Image.fromarray(array, mode="RGBA")
+
     width = max(1, int(round(size * EDGE_SHADOW_RATIO)))
 
     # depth[p] = 像素离地毯边缘的层数(边缘本身为 1);毯外为 0
@@ -232,21 +274,76 @@ def _edge_shadow(alpha: np.ndarray, size: int) -> Image.Image:
     return Image.fromarray(array, mode="RGBA")
 
 
+def _scaled_rim(
+    scene: Image.Image | np.ndarray,
+    mask: np.ndarray,
+    border_width: int | None,
+    size: int,
+) -> np.ndarray | None:
+    """把滚边那一圈的相对明暗倍率缩放到切片尺寸;没有滚边返回 None。"""
+    lightness = _rim_lightness(scene, mask, border_width)
+    if lightness is None:
+        return None
+    # 0..1 的倍率映射到 0..255 再走图像缩放,保持亚像素精度
+    image = Image.fromarray((lightness.clip(0, 1) * 255).round().astype(np.uint8), mode="L")
+    if image.size != (size, size):
+        image = image.resize((size, size), Image.LANCZOS)
+    return np.asarray(image, dtype=np.float32) / 255.0
+
+
+def _pattern_luminance(preview: Image.Image) -> np.ndarray:
+    """铺好图案后的亮度图,用来按"叠完要等于图案亮度×倍率"反算阴影 alpha。"""
+    return np.asarray(preview.convert("RGB"), dtype=np.float32).mean(axis=2)
+
+
+def _overlay_edge(preview: Image.Image, edge: Image.Image) -> Image.Image:
+    """把阴影层 alpha 合成到预览上(平台用 normal 模式叠 `layer_01_003`)。"""
+    return Image.alpha_composite(preview.convert("RGBA"), edge).convert("RGBA")
+
+
+def _rim_lightness(
+    scene: Image.Image | np.ndarray, mask: np.ndarray, border_width: int | None
+) -> np.ndarray | None:
+    """量出滚边那一圈的**相对明暗倍率**(0..1,原图尺寸),毯面为 1.0。
+
+    图案铺满滚边后,滚边原本的受光结构被盖掉了,必须压回去,否则滚边变成
+    一条死平的色带。
+
+    **必须用相对倍率,不能用绝对亮度**:原场景是白毯,滚边也是白的(高光
+    250、暗槽 57);图案却是米黄的(约 207)。照搬绝对亮度会把米黄压到 57,
+    出来一条突兀的黑边。取"相对毯面暗多少"再乘到图案上,换什么颜色的图案
+    都保持同一条立体边。
+
+    滚边圈以外返回 1.0(不压暗);没有滚边返回 None。
+    """
+    if not border_width or border_width <= 0:
+        return None
+    if isinstance(scene, Image.Image):
+        scene = np.asarray(scene.convert("RGB"), dtype=np.uint8)
+    luminance = scene.astype(np.float32).mean(axis=2)
+    # 毯面基准:掩码内亮度的 75 分位(避开织纹暗点和高光)
+    base = float(np.percentile(luminance[mask], 75))
+    if base <= 0:
+        return None
+    ratio = np.clip(luminance / base, 0.0, 1.0)
+    # 滚边 = 地毯内侧一圈:每个地毯像素到最近背景像素的距离不超过 border_width。
+    # 注意是对 `mask` 求距离、用 `mask` 圈定**内侧**——反过来会在整片地板和
+    # 墙面上都圈出一圈,把场景本身也压暗。
+    rim = mask & (distance_to_background(mask) <= border_width)
+    return np.where(rim, ratio, 1.0)
+
+
 def _render_preview(
     background: Image.Image,
     paste_alpha: np.ndarray,
     quad: Sequence[tuple[float, float]],
     pattern: Image.Image | np.ndarray | None,
     size: int,
-    edge: Image.Image | None = None,
 ) -> Image.Image:
-    """预览图 = 背景 + 图案铺进地毯 + 压边层。整张不透明,用于人工核对模板效果。
+    """预览图 = 背景 + 图案铺进地毯。整张不透明,用于人工核对模板效果。
 
-    `paste_alpha` 是图案**实际铺到的范围**(有滚边时已往里让出);预览必须和
-    平台用同一份范围,否则本地看着对、平台出来图案盖住滚边。
-
-    压边层(`layer_01_003`)平台渲染时会盖在图案上,这里必须同样合成进来,
-    否则本地预览看不见压边,和平台出图对不上。
+    `paste_alpha` 是图案**实际铺到的范围**;预览必须和平台用同一份蒙版,否则
+    本地看着对、平台出来图案位置不对。阴影层由调用方在这之后叠加。
     """
     if pattern is None:
         pattern_layer = Image.new("RGB", (size, size), _PLACEHOLDER_RGB)
@@ -270,75 +367,7 @@ def _render_preview(
     preview.paste(
         warped, (0, 0), Image.fromarray((paste_alpha * 255).astype(np.uint8), mode="L")
     )
-    # 压边是"深色 + 低 alpha"的 RGBA,用 alpha 合成,不能直接 paste
-    if edge is not None:
-        preview = Image.alpha_composite(preview.convert("RGBA"), edge)
     return preview.convert("RGBA")
-
-
-def _inset_mask(
-    mask: np.ndarray,
-    size: int,
-    border_width: int,
-    source_size: tuple[int, int],
-) -> np.ndarray:
-    """把地毯掩码往里收一圈 `border_width`(场景图原图像素),让出包边。
-
-    包边是地毯的工艺立体结构(外侧暗槽 + 顶部高光 + 内侧缓坡),它本来就在
-    背景层里。图案如果铺到最外沿就会把它整个盖平,看起来像一块印花布。
-    这里只缩图案的铺贴范围,不动 `layer_01_002`/`layer_01_003` 的地毯轮廓。
-    """
-    scale = size / float(source_size[0])
-    radius = max(1, int(round(border_width * scale)))
-    # 用欧氏距离变换而不是反复 3×3 腐蚀:后者是切比雪夫距离,45° 方向的轮廓
-    # 会比横竖方向收得慢,圆角处因此出现台阶。距离变换各方向一致,转角圆滑。
-    distance = _distance_to_background(mask.astype(bool))
-    return mask.astype(bool) & (distance > radius)
-
-
-def _distance_to_background(mask: np.ndarray) -> np.ndarray:
-    """每个前景像素到最近背景像素的欧氏距离;背景像素本身为 0。
-
-    两遍扫描的 chamfer 距离变换:正向扫左上/上/右上,反向扫右下/下/左下,
-    对角步长取 √2。对腐蚀用途来说精度足够,而且不需要 scipy。
-
-    顺序扫描用 `np.minimum` 无法表达"当前值依赖刚更新过的邻居",所以按行做
-    前向/后向传播,每行内再按列方向递推。
-    """
-    height, width = mask.shape
-    diagonal = float(2 ** 0.5)
-    distance = np.where(mask, np.inf, 0.0)
-    columns = np.arange(width, dtype=np.float64)
-
-    def forward(row: np.ndarray) -> np.ndarray:
-        # 行内从左往右的递推 d[x] = min(d[x], d[x-1] + 1) 等价于
-        # d[x] = min_j(d[j] + x - j) = x + min_j(d[j] - j),取前缀最小值即可
-        return np.minimum(row, columns + np.minimum.accumulate(row - columns))
-
-    def backward(row: np.ndarray) -> np.ndarray:
-        # 反向同理:d[x] = min_j(d[j] + j - x) = -x + min_j(d[j] + j),后缀最小值
-        flipped = np.minimum.accumulate((row + columns)[::-1])[::-1]
-        return np.minimum(row, flipped - columns)
-
-    for y in range(height):
-        row = distance[y]
-        if y > 0:
-            above = distance[y - 1]
-            row = np.minimum(row, above + 1.0)
-            row[1:] = np.minimum(row[1:], above[:-1] + diagonal)
-            row[:-1] = np.minimum(row[:-1], above[1:] + diagonal)
-        distance[y] = forward(row)
-
-    for y in range(height - 1, -1, -1):
-        row = distance[y]
-        if y < height - 1:
-            below = distance[y + 1]
-            row = np.minimum(row, below + 1.0)
-            row[1:] = np.minimum(row[1:], below[:-1] + diagonal)
-            row[:-1] = np.minimum(row[:-1], below[1:] + diagonal)
-        distance[y] = backward(row)
-
-    return np.where(mask, distance, 0.0)
 
 
 def _pattern_pad(size: int) -> int:

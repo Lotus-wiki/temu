@@ -11,6 +11,8 @@ from temu_pod.imaging import (
     ImageQualityError,
     auto_threshold,
     fill_holes,
+    distance_to_background,
+    expand_rug_mask,
     find_rug_quad,
     largest_component,
     measure_border_width,
@@ -209,3 +211,49 @@ def test_measure_border_width_returns_zero_for_an_empty_mask():
     mask = np.zeros(array.shape[:2], dtype=bool)
 
     assert measure_border_width(array, mask) == 0
+
+
+def test_expand_rug_mask_absorbs_the_outer_groove():
+    """滚边暗槽过不了白阈值,扩边后必须并进轮廓,否则成品比实物小一圈。"""
+    array = _scene_with_border(border=14)
+    mask = largest_component(white_mask(array))
+    before = int(np.nonzero(mask[400, :])[0].min())
+
+    expanded = expand_rug_mask(mask, 14)
+    after = int(np.nonzero(expanded[400, :])[0].min())
+
+    assert before - after == 14
+
+
+def test_expand_rug_mask_with_zero_width_is_a_no_op():
+    """没有滚边的场景不该被改动。"""
+    mask = largest_component(white_mask(_scene()))
+    expanded = expand_rug_mask(mask, 0)
+
+    assert np.array_equal(expanded, mask)
+    assert expanded is not mask  # 返回副本,调用方改它不会污染原掩码
+
+
+def test_distance_to_background_is_zero_on_and_outside_the_edge():
+    """距离变换:边界像素距离为 1,往内递增,背景为 0。"""
+    mask = np.zeros((9, 9), dtype=bool)
+    mask[2:7, 2:7] = True
+    distance = distance_to_background(mask)
+
+    assert distance[0, 0] == 0  # 背景
+    assert distance[2, 4] == 1  # 边界本身
+    assert distance[4, 4] == 3  # 中心到边界 3 步
+    assert distance[4, 2] == 1
+
+
+def test_distance_to_background_measures_diagonals():
+    """对角方向要按 √2 算,不能当 1 或 2——否则圆角处的内缩会走形。"""
+    # 一块 3×3 的实心方块:(4,4) 是中心,到边界 1 步;(3,3) 是角上,
+    # 最近的背景在横竖方向也是 1 步。要看对角必须让横竖被挡住。
+    mask = np.zeros((7, 7), dtype=bool)
+    mask[2:5, 3] = True  # 一竖条:中心点到左右背景都是 1
+    mask[3, 2:5] = True  # 加一横条:中心点被围住,只能走对角
+    distance = distance_to_background(mask)
+
+    # (3,3) 的四邻都是前景,最近的背景在四个斜角 → √2
+    assert abs(float(distance[3, 3]) - 2 ** 0.5) < 1e-6

@@ -173,8 +173,8 @@ def _scene_with_border(border=14):
     return image, mask, find_rug_quad(mask)
 
 
-def test_border_width_insets_the_pattern_but_not_the_rug_outline():
-    """有包边时:图案让出包边,底层/蒙版的地毯轮廓保持不变。"""
+def test_border_width_expands_the_rug_outline_over_the_groove():
+    """有包边时地毯轮廓要往外扩到暗槽外沿,否则成品比照片里的地毯小一圈。"""
     pattern = Image.new("RGB", (300, 300), (255, 0, 0))
     scene, mask, quad = _scene_with_border()
     assets = {
@@ -185,17 +185,21 @@ def test_border_width_insets_the_pattern_but_not_the_rug_outline():
     mask_alpha = np.asarray(assets["mask_01_01"].image)[:, :, 3]
     preview = np.asarray(assets["preview_01"].image.convert("RGB"))
 
-    # 地毯轮廓(有图案前的白底)仍从包边内侧开始
-    assert base[400, 160] == 255
-    # 图案蒙版往里让出 14px:160 距毯边(150)只有 10px,落在让出范围内
-    assert mask_alpha[400, 160] == 0
-    assert mask_alpha[400, 200] == 255
-    # 预览里包边位置保持背景(不是图案的红色)
-    assert tuple(preview[400, 160]) != (255, 0, 0)
+    # 白掩码左边界是 150,暗槽在 136..149;扩完之后 140 已经算地毯
+    assert base[400, 140] == 255
+    # 图案铺满整张地毯(含滚边),蒙版和白底完全一致
+    assert mask_alpha[400, 140] == 255
+    assert np.array_equal(mask_alpha, base)
+    # 预览里滚边位置铺的是图案(不是背景的木色),并按滚边暗槽显著压暗
+    assert tuple(int(v) for v in preview[400, 400]) == (255, 0, 0)
+    rim_luminance = float(preview[400, 140].mean())
+    assert rim_luminance < 100  # 暗槽:深色立体边
+    # 内圈(高光/缓坡)不至于压成一片死黑,要和暗槽拉开层次
+    assert float(preview[400, 168].mean()) > rim_luminance
 
 
-def test_border_width_discards_the_edge_shadow_layer():
-    """有包边时滚边自带立体感,阴影层必须全透明,否则图案边缘会被压脏。"""
+def test_border_width_shades_the_rim_onto_the_pattern():
+    """图案铺满滚边后,滚边的受光暗部必须压进阴影层,否则滚边是条死平的色带。"""
     scene, mask, quad = _scene_with_border()
     assets = {
         asset.field_name: asset
@@ -203,7 +207,10 @@ def test_border_width_discards_the_edge_shadow_layer():
     }
 
     alpha = np.asarray(assets["layer_01_003"].image)[:, :, 3]
-    assert alpha.max() == 0
+    # 暗槽(亮度 60 vs 毯面 255)被压得很重
+    assert alpha[400, 140] > 0
+    # 毯面中心不该有阴影
+    assert alpha[400, 400] == 0
 
 
 def test_border_width_keeps_the_five_asset_structure():
