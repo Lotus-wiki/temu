@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 
 from temu_pod.imaging import ImageQualityError, find_rug_quad, largest_component, white_mask
-from temu_pod.slices import EDGE_SHADOW_MAX_ALPHA, build_slice
+from temu_pod.slices import EDGE_SHADOW_BANDS, EDGE_SHADOW_MAX_ALPHA, build_slice
 
 
 def _scene(size=(800, 800), box=(100, 200, 700, 600)):
@@ -75,13 +75,28 @@ def test_base_layer_and_mask_carry_the_rug_alpha():
 
 
 def test_edge_shadow_only_hugs_the_rug_edge():
-    """顶层是贴边内阴影:alpha 不能超过 64(真实样本的上限),地毯中心要干净。"""
+    """顶层是贴边压边:alpha 不能超过 64(真实样本的上限),地毯中心要干净。"""
     alpha = np.asarray(_assets()["layer_01_003"].image)[:, :, 3]
 
     assert alpha.max() <= EDGE_SHADOW_MAX_ALPHA
-    assert alpha[400, 400] == 0  # 地毯中心无阴影
+    assert alpha[400, 400] == 0  # 地毯中心无压边
     assert alpha[400, 105] > 0  # 左边缘内侧有一点
     assert alpha[50, 400] == 0  # 地毯外面没有
+
+
+def test_edge_shadow_is_banded_not_a_smooth_gradient():
+    """压边必须是几圈离散台阶(真实样本 alpha 只有 4/12/24/41/64 五个值)。
+
+    连续渐变会糊成一片灰晕,做不出编织地毯的层叠压边感。
+    """
+    alpha = np.asarray(_assets()["layer_01_003"].image)[:, :, 3]
+    levels = set(np.unique(alpha).tolist()) - {0}
+
+    assert levels == {band[1] for band in EDGE_SHADOW_BANDS}
+    # 最外圈满强度紧贴边缘,往里逐级变淡
+    row = alpha[400]
+    edge_x = int(np.nonzero(row)[0].min())
+    assert row[edge_x] == EDGE_SHADOW_MAX_ALPHA
 
 
 def test_preview_warps_the_pattern_into_the_rug():
@@ -96,6 +111,24 @@ def test_preview_warps_the_pattern_into_the_rug():
     assert preview.getpixel((400, 400))[:3] == (255, 0, 0)  # 地毯上铺了图案
     assert preview.getpixel((40, 40))[:3] == (200, 190, 180)  # 地毯外还是场景
     assert np.asarray(preview)[:, :, 3].min() == 255
+
+
+def test_preview_includes_the_edge_bands():
+    """预览图必须把压边层合成进去。
+
+    平台渲染时 `layer_01_003` 会盖在图案上;预览图是本地唯一能眼睛核对的地方,
+    漏掉压边就会出现"本地看着没有、平台上却有"的错觉。
+    """
+    pattern = Image.new("RGB", (300, 300), (255, 0, 0))
+    assets = {asset.field_name: asset for asset in build_slice(*_scene(), pattern=pattern)}
+    preview = np.asarray(assets["preview_01"].image.convert("RGB"))
+
+    # 地毯左边缘内侧的像素被压边压暗,明显暗于毯面中心的纯红图案
+    center = preview[400, 400]
+    edge = preview[400, 104]
+    assert int(edge.sum()) < int(center.sum()) - 30
+    # 压边只在地毯内:外面的场景色原样保留
+    assert tuple(preview[40, 40]) == (200, 190, 180)
 
 
 def test_preview_falls_back_to_a_placeholder_without_a_pattern():

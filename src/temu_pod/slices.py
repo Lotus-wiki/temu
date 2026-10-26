@@ -22,12 +22,26 @@ from PIL import Image, ImageFilter
 from temu_pod.config import TEMPLATE_SLICE_SIZE
 from temu_pod.imaging import ImageQualityError
 
-# 顶层阴影的最深 alpha:真实样本的 max 就是 64
+# 顶层压边的 alpha 上限:真实样本最外圈 alpha 就是 64
 EDGE_SHADOW_MAX_ALPHA = 64
 
-# 阴影从边缘往里渗几个像素。真实样本的阴影宽约 15px(800 画布),
-# 换算成比例更好适配不同切片尺寸。
-EDGE_SHADOW_RATIO = 0.019
+# 压边的**分圈结构**。实测真实样本的 alpha 直方图不是连续渐变,而是几层明显
+# 尖峰:4 / 12 / 24 / 41 / 64,各约 1300 像素(最外圈 3168)。也就是压边由
+# 5 圈同心实线叠成,模拟地毯编织的层叠厚度——这正是"压边感"的来源。
+# 用连续线性渐变做不出来,那样只会糊成一片灰晕。
+#
+# 每项 = (离边缘的距离 / 压边总宽, alpha)。位置归一化后与切片尺度无关。
+EDGE_SHADOW_BANDS = (
+    (0.00, 64),  # 最外圈:紧贴地毯边缘,满强度
+    (0.35, 41),
+    (0.58, 24),
+    (0.76, 12),
+    (0.90, 4),  # 最内圈:最淡,平缓渗进毯面
+)
+
+# 压边总宽(占切片边长的比例)。实测样本从边缘到最内圈淡出约 20px(800 画布),
+# 20/800 = 0.025。
+EDGE_SHADOW_RATIO = 0.025
 
 # 阴影底色:真实样本是深灰到黑,取个接近的深灰
 _EDGE_SHADOW_RGB = (36, 36, 36)
@@ -78,7 +92,7 @@ def build_slice(
     base = _white_with_alpha(rug_alpha)
     mask_image = _white_with_alpha(rug_alpha)
     edge = _edge_shadow(rug_alpha, size)
-    preview = _render_preview(background, rug_alpha, corners, pattern, size)
+    preview = _render_preview(background, rug_alpha, corners, pattern, size, edge)
 
     return [
         SliceAsset("preview_01", "preview", preview),
@@ -150,28 +164,46 @@ def _white_with_alpha(alpha: np.ndarray) -> Image.Image:
 
 
 def _edge_shadow(alpha: np.ndarray, size: int) -> Image.Image:
-    """贴边内阴影:掩码往里收一圈,收掉的那圈压成 alpha 0~64 的渐变。
+    """贴边压边:贴地毯边缘叠几圈同心实线,alpha 按 `EDGE_SHADOW_BANDS` 分档。
 
-    真实样本(`layer_01_003`)的阴影**只在地毯内侧**:地毯外 alpha 恒为 0。
-    所以模糊之后要再乘一次掩码把外溢的部分裁掉,否则会在场景上糊一圈脏边。
+    真实样本(`layer_01_003`)的 alpha 直方图是几个尖峰(4/12/24/41/64),不是
+    连续渐变——压边由若干圈线叠成,模拟编织地毯的层叠厚度。所以这里按**到边缘
+    的像素距离**分档着色:第 k 次腐蚀剩下的像素,就是离边缘至少 k 像素的区域。
+
+    压边**只在地毯内侧**:毯外 alpha 恒为 0,否则会在场景上糊一圈脏边。
     """
-    radius = max(1, int(round(size * EDGE_SHADOW_RATIO)))
-    rug = Image.fromarray((alpha.astype(np.uint8) * 255), mode="L")
-    eroded = rug.filter(ImageFilter.MinFilter(radius * 2 + 1))
-    inner = np.clip(
-        np.asarray(rug, dtype=np.int16) - np.asarray(eroded, dtype=np.int16), 0, 255
-    )
-    band = np.asarray(
-        Image.fromarray(inner.astype(np.uint8), mode="L").filter(
-            ImageFilter.GaussianBlur(max(1.0, radius / 3.0))
-        ),
-        dtype=np.float32,
-    )
-    band = np.where(alpha, band, 0.0)
-    # 压到 0~64:样本里顶层只负责"稍微压暗边缘",太重会像一圈脏边
-    scaled = np.clip(band / 255.0 * EDGE_SHADOW_MAX_ALPHA, 0, EDGE_SHADOW_MAX_ALPHA).round()
-    height, width = alpha.shape
-    array = np.zeros((height, width, 4), dtype=np.uint8)
+    width = max(1, int(round(size * EDGE_SHADOW_RATIO)))
+
+    # depth[p] = 像素离地毯边缘的层数(边缘本身为 1);毯外为 0
+    depth = alpha.astype(np.int16)
+    current = alpha
+    for k in range(2, width + 1):
+        eroded = (
+            np.asarray(
+                Image.fromarray(current.astype(np.uint8) * 255, mode="L").filter(
+                    ImageFilter.MinFilter(3)
+                )
+            )
+            > 127
+        )
+        if not eroded.any():
+            break
+        depth = np.where(eroded, k, depth)
+        current = eroded
+
+    # 按归一化深度查分圈表的 alpha。用**阶跃**而不是插值:样本是几圈明显的
+    # 实线,插值会把它们摊成连续渐变,又糊回一片灰晕。
+    positions = np.array([band[0] for band in EDGE_SHADOW_BANDS], dtype=np.float32)
+    alphas = np.array([band[1] for band in EDGE_SHADOW_BANDS], dtype=np.float32)
+    normalized = np.clip((depth.astype(np.float32) - 1.0) / width, 0.0, 1.0)
+    # searchsorted 找"不大于当前深度的最后一个档位",超出最内圈则淡出为 0
+    index = np.searchsorted(positions, normalized, side="right") - 1
+    inside = (index >= 0) & (normalized <= positions[-1])
+    scaled = np.where(inside, alphas[np.maximum(index, 0)], 0.0)
+    scaled = np.where(alpha, scaled, 0.0)
+    scaled = np.clip(scaled, 0, EDGE_SHADOW_MAX_ALPHA).round()
+    height, width_px = alpha.shape
+    array = np.zeros((height, width_px, 4), dtype=np.uint8)
     array[:, :, :3] = _EDGE_SHADOW_RGB
     array[:, :, 3] = scaled.astype(np.uint8)
     return Image.fromarray(array, mode="RGBA")
@@ -183,8 +215,13 @@ def _render_preview(
     quad: Sequence[tuple[float, float]],
     pattern: Image.Image | np.ndarray | None,
     size: int,
+    edge: Image.Image | None = None,
 ) -> Image.Image:
-    """预览图 = 背景 + 图案铺进地毯。整张不透明,用于人工核对模板效果。"""
+    """预览图 = 背景 + 图案铺进地毯 + 压边层。整张不透明,用于人工核对模板效果。
+
+    压边层(`layer_01_003`)平台渲染时会盖在图案上,这里必须同样合成进来,
+    否则本地预览看不见压边,和平台出图对不上。
+    """
     if pattern is None:
         pattern_layer = Image.new("RGB", (size, size), _PLACEHOLDER_RGB)
     else:
@@ -203,6 +240,9 @@ def _render_preview(
     warped = _perspective_into_quad(Image.fromarray(padded), quad, size)
     preview = background.copy()
     preview.paste(warped, (0, 0), Image.fromarray((rug_alpha * 255).astype(np.uint8), mode="L"))
+    # 压边是"深色 + 低 alpha"的 RGBA,用 alpha 合成,不能直接 paste
+    if edge is not None:
+        preview = Image.alpha_composite(preview.convert("RGBA"), edge)
     return preview.convert("RGBA")
 
 
