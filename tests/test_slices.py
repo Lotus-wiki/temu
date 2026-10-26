@@ -6,8 +6,14 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from temu_pod.imaging import ImageQualityError, find_rug_quad, largest_component, white_mask
-from temu_pod.slices import EDGE_SHADOW_BANDS, EDGE_SHADOW_MAX_ALPHA, build_slice
+from temu_pod.imaging import (
+    ImageQualityError,
+    expand_rug_mask,
+    find_rug_quad,
+    largest_component,
+    white_mask,
+)
+from temu_pod.slices import build_slice
 
 
 def _scene(size=(800, 800), box=(100, 200, 700, 600)):
@@ -74,29 +80,16 @@ def test_base_layer_and_mask_carry_the_rug_alpha():
     assert mask.getpixel((400, 400))[:3] == (255, 255, 255)
 
 
-def test_edge_shadow_only_hugs_the_rug_edge():
-    """顶层是贴边压边:alpha 不能超过 64(真实样本的上限),地毯中心要干净。"""
-    alpha = np.asarray(_assets()["layer_01_003"].image)[:, :, 3]
+def test_top_layer_is_transparent_for_a_flat_printed_mat():
+    """平印花地垫的顶层必须是全透明。
 
-    assert alpha.max() <= EDGE_SHADOW_MAX_ALPHA
-    assert alpha[400, 400] == 0  # 地毯中心无压边
-    assert alpha[400, 105] > 0  # 左边缘内侧有一点
-    assert alpha[50, 400] == 0  # 地毯外面没有
-
-
-def test_edge_shadow_is_banded_not_a_smooth_gradient():
-    """压边必须是几圈离散台阶(真实样本 alpha 只有 4/12/24/41/64 五个值)。
-
-    连续渐变会糊成一片灰晕,做不出编织地毯的层叠压边感。
+    参考图 `data/scenes/demo.jpg` 是深红印花地垫:图案一直铺到轮廓,边缘没有
+    压暗、没有滚边、没有阴影。顶层一旦有 alpha,平台上就会在毯边糊一圈脏边。
     """
-    alpha = np.asarray(_assets()["layer_01_003"].image)[:, :, 3]
-    levels = set(np.unique(alpha).tolist()) - {0}
+    top = np.asarray(_assets()["layer_01_003"].image)
 
-    assert levels == {band[1] for band in EDGE_SHADOW_BANDS}
-    # 最外圈满强度紧贴边缘,往里逐级变淡
-    row = alpha[400]
-    edge_x = int(np.nonzero(row)[0].min())
-    assert row[edge_x] == EDGE_SHADOW_MAX_ALPHA
+    assert top[:, :, 3].max() == 0
+    assert set(np.unique(top[:, :, 3]).tolist()) == {0}
 
 
 def test_preview_warps_the_pattern_into_the_rug():
@@ -113,22 +106,21 @@ def test_preview_warps_the_pattern_into_the_rug():
     assert np.asarray(preview)[:, :, 3].min() == 255
 
 
-def test_preview_includes_the_edge_bands():
-    """预览图必须把压边层合成进去。
+def test_preview_carries_the_pattern_all_the_way_to_the_rug_edge():
+    """图案要铺到轮廓最后一个像素,边缘不做任何压暗(参考 demo.jpg 的硬过渡)。
 
-    平台渲染时 `layer_01_003` 会盖在图案上;预览图是本地唯一能眼睛核对的地方,
-    漏掉压边就会出现"本地看着没有、平台上却有"的错觉。
+    地毯 box=(100,200,700,600),白像素下标 x 100..699;边缘内侧 x=100 必须是
+    和毯心一模一样的图案色,亮度不许掉。
     """
     pattern = Image.new("RGB", (300, 300), (255, 0, 0))
     assets = {asset.field_name: asset for asset in build_slice(*_scene(), pattern=pattern)}
     preview = np.asarray(assets["preview_01"].image.convert("RGB"))
 
-    # 地毯左边缘内侧的像素被压边压暗,明显暗于毯面中心的纯红图案
-    center = preview[400, 400]
-    edge = preview[400, 104]
-    assert int(edge.sum()) < int(center.sum()) - 30
-    # 压边只在地毯内:外面的场景色原样保留
-    assert tuple(preview[40, 40]) == (200, 190, 180)
+    center = tuple(int(v) for v in preview[400, 400])
+    edge = tuple(int(v) for v in preview[400, 100])
+    assert edge == center == (255, 0, 0)
+    # 边缘外面紧邻的像素已经是场景,过渡是硬的
+    assert tuple(int(v) for v in preview[400, 99]) == (200, 190, 180)
 
 
 def test_preview_falls_back_to_a_placeholder_without_a_pattern():
@@ -159,7 +151,7 @@ def test_build_slice_rejects_a_degenerate_quad():
 
 
 def _scene_with_border(border=14):
-    """场景 + 左侧和上方各一圈暗槽,模拟真实地毯的立体包边。"""
+    """场景 + 四周各一圈暗槽,模拟真实地毯的立体包边。"""
     array = np.zeros((800, 800, 3), dtype=np.uint8)
     array[:, :] = (200, 190, 180)
     left, top, right, bottom = 150, 200, 650, 600
@@ -173,51 +165,42 @@ def _scene_with_border(border=14):
     return image, mask, find_rug_quad(mask)
 
 
-def test_border_width_expands_the_rug_outline_over_the_groove():
-    """有包边时地毯轮廓要往外扩到暗槽外沿,否则成品比照片里的地毯小一圈。"""
+def test_expanded_outline_puts_the_pattern_over_the_rim():
+    """包边场景:轮廓外扩后,图案从暗槽外沿就开始铺,不再是一圈背景色。
+
+    外扩属于掩码阶段(上游 `template_pipeline` 负责),这里验证 `build_slice`
+    拿着扩好的掩码能产出正确的资产:蒙版、白底、预览三者边界一致,且边缘
+    没有任何压暗。
+    """
     pattern = Image.new("RGB", (300, 300), (255, 0, 0))
-    scene, mask, quad = _scene_with_border()
+    scene, mask, _ = _scene_with_border()
+    expanded = expand_rug_mask(mask, 14)
+    quad = find_rug_quad(expanded)
     assets = {
         asset.field_name: asset
-        for asset in build_slice(scene, mask, quad, pattern=pattern, border_width=14)
+        for asset in build_slice(scene, expanded, quad, pattern=pattern)
     }
     base = np.asarray(assets["layer_01_002"].image)[:, :, 3]
     mask_alpha = np.asarray(assets["mask_01_01"].image)[:, :, 3]
     preview = np.asarray(assets["preview_01"].image.convert("RGB"))
 
-    # 白掩码左边界是 150,暗槽在 136..149;扩完之后 140 已经算地毯
+    # 白掩码左边界是 150,暗槽在 136..149;扩完之后 140 算地毯
     assert base[400, 140] == 255
-    # 图案铺满整张地毯(含滚边),蒙版和白底完全一致
     assert mask_alpha[400, 140] == 255
     assert np.array_equal(mask_alpha, base)
-    # 预览里滚边位置铺的是图案(不是背景的木色),并按滚边暗槽显著压暗
+    # 滚边位置铺的是图案,且与毯心完全同色(参考图的效果:没有压暗)
+    assert tuple(int(v) for v in preview[400, 140]) == (255, 0, 0)
     assert tuple(int(v) for v in preview[400, 400]) == (255, 0, 0)
-    rim_luminance = float(preview[400, 140].mean())
-    assert rim_luminance < 100  # 暗槽:深色立体边
-    # 内圈(高光/缓坡)不至于压成一片死黑,要和暗槽拉开层次
-    assert float(preview[400, 168].mean()) > rim_luminance
 
 
-def test_border_width_shades_the_rim_onto_the_pattern():
-    """图案铺满滚边后,滚边的受光暗部必须压进阴影层,否则滚边是条死平的色带。"""
-    scene, mask, quad = _scene_with_border()
-    assets = {
-        asset.field_name: asset
-        for asset in build_slice(scene, mask, quad, border_width=14)
+def test_expanded_outline_keeps_the_five_asset_structure():
+    """扩轮廓不改变资产清单,否则切片 JSON 的 assets[] 引用会断。"""
+    scene, mask, _ = _scene_with_border()
+    expanded = expand_rug_mask(mask, 14)
+    with_border = {
+        asset.field_name for asset in build_slice(scene, expanded, find_rug_quad(expanded))
     }
-
-    alpha = np.asarray(assets["layer_01_003"].image)[:, :, 3]
-    # 暗槽(亮度 60 vs 毯面 255)被压得很重
-    assert alpha[400, 140] > 0
-    # 毯面中心不该有阴影
-    assert alpha[400, 400] == 0
-
-
-def test_border_width_keeps_the_five_asset_structure():
-    """不论有没有包边,资产清单都得是那 5 张,否则切片 JSON 引用会断。"""
-    scene, mask, quad = _scene_with_border()
-    with_border = {asset.field_name for asset in build_slice(scene, mask, quad, border_width=14)}
-    without = {asset.field_name for asset in build_slice(scene, mask, quad)}
+    without = {asset.field_name for asset in build_slice(*_scene())}
 
     assert with_border == without == {
         "preview_01",
@@ -229,7 +212,7 @@ def test_border_width_keeps_the_five_asset_structure():
 
 
 def test_preview_keeps_the_rug_interior_exactly_on_the_pattern():
-    """羽化只能软化边界,毯面内部的图案必须是原样,不能被抹掉几个亮度。"""
+    """毯面内部的图案必须是原样,不能被任何叠层抹掉几个亮度。"""
     pattern = Image.new("RGB", (300, 300), (255, 0, 0))
     assets = {asset.field_name: asset for asset in build_slice(*_scene(), pattern=pattern)}
 

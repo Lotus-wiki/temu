@@ -207,7 +207,10 @@ def find_rug_quad(mask: np.ndarray) -> list[tuple[int, int]]:
 
     # points 是 (y, x),换成 (x, y) 更贴近平时说的坐标
     xy = points[:, ::-1].astype(np.float64)
-    return _corner_points(xy)
+    # 四角必须**外接**:地毯是圆角的,极值点落在圆角的切点上,连出来的四边形
+    # 是内接的,四条直边都往毯心缩(实测一张圆角地垫有 14% 毯面在四边形外)。
+    # 图案只铺到四边形为止,那一圈毯面就铺不到图案——成品像凭空多了一圈包边。
+    return _straighten(_boundary_pixels(mask), _corner_points(xy), xy.mean(axis=0))
 
 
 def expand_rug_mask(mask: np.ndarray, border_width: int) -> np.ndarray:
@@ -368,6 +371,89 @@ def _middle_samples(low: int, high: int, count: int = 9) -> list[int]:
     if hi <= lo:
         return [low + span // 2]
     return [int(round(lo + (hi - lo) * i / (count - 1))) for i in range(count)]
+
+
+def _boundary_pixels(mask: np.ndarray) -> np.ndarray:
+    """掩码的边界像素(四邻里有背景的那些),返回 (x, y) 坐标。
+
+    贴着画面边缘的像素不算:它们是被画框裁出来的,不是地毯真实的边。
+    """
+    outside = np.zeros_like(mask)
+    outside[1:, :] |= ~mask[:-1, :]
+    outside[:-1, :] |= ~mask[1:, :]
+    outside[:, 1:] |= ~mask[:, :-1]
+    outside[:, :-1] |= ~mask[:, 1:]
+    ys, xs = np.nonzero(mask & outside)
+    height, width = mask.shape
+    inside_frame = (xs > 0) & (xs < width - 1) & (ys > 0) & (ys < height - 1)
+    return np.stack([xs[inside_frame], ys[inside_frame]], axis=1).astype(np.float64)
+
+
+def _straighten(
+    boundary: np.ndarray,
+    corners: list[tuple[int, int]],
+    center: np.ndarray,
+) -> list[tuple[int, int]]:
+    """把内接的四角换成地毯四条**直边**的交点,得到外接四边形。
+
+    地毯的四条边是直的,只有四个角被裁成圆弧。极值法取的角落在圆弧的切点上,
+    连出来的四边形是内接的;改由每条边的边界像素拟合一条直线(主成分方向),
+    再把相邻直线求交,四角自然落到直边的交点上——四边形包住整张地毯,方向也
+    和地毯的边对齐,图案不会被斜着拉伸。
+
+    拟合不成立(边界点太少、两条边几乎平行)就原样返回粗四角,不硬凑。
+    """
+    rough = np.asarray(corners, dtype=np.float64)
+    if len(boundary) < 16:
+        return corners
+
+    lines: list[tuple[np.ndarray, np.ndarray]] = []
+    for index in range(4):
+        first = rough[index]
+        edge = rough[(index + 1) % 4] - first
+        length = float(np.linalg.norm(edge))
+        if length < 1.0:
+            return corners
+        direction = edge / length
+        normal = np.array([direction[1], -direction[0]], dtype=np.float64)
+        relative = boundary - first
+        along = relative @ direction / length
+        across = relative @ normal
+        # 只取这条边中段、且贴着这条边的像素:四角是圆弧,边缘的点会把线拽弯
+        tolerance = max(6.0, 0.06 * length)
+        chosen = boundary[(along > 0.15) & (along < 0.85) & (np.abs(across) < tolerance)]
+        if len(chosen) < max(8, int(length * 0.05)):
+            return corners
+        centroid = chosen.mean(axis=0)
+        # 主成分方向就是这条直边的方向,比拿粗四角定的方向准得多
+        _, _, components = np.linalg.svd(chosen - centroid, full_matrices=False)
+        unit = components[0]
+        outward = np.array([unit[1], -unit[0]], dtype=np.float64)
+        if np.dot(outward, centroid - center) < 0:
+            outward = -outward
+        # 推到包住这条边上所有边界像素,再外扩 1px:透视变换在四边形边上做
+        # 双线性采样,边正好压在边界像素中心时,毯边最外一圈会采样到图案补边,
+        # 深色图案边上就会露出 1px 浅色描边。
+        offset = float(np.max((chosen - centroid) @ outward)) + 1.0
+        lines.append((centroid + outward * offset, unit))
+
+    result: list[tuple[int, int]] = []
+    for index in range(4):
+        start, first_direction = lines[index - 1]
+        second, second_direction = lines[index]
+        denominator = (
+            first_direction[0] * second_direction[1]
+            - first_direction[1] * second_direction[0]
+        )
+        if abs(denominator) < 1e-9:
+            return corners
+        delta = second - start
+        step = (
+            delta[0] * second_direction[1] - delta[1] * second_direction[0]
+        ) / denominator
+        point = start + first_direction * step
+        result.append((int(round(point[0])), int(round(point[1]))))
+    return result
 
 
 def _corner_points(xy: np.ndarray) -> list[tuple[int, int]]:

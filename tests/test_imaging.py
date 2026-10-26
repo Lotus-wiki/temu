@@ -57,13 +57,15 @@ def test_find_rug_quad_returns_four_corners_clockwise():
     """四角顺序必须是 左上 → 右上 → 右下 → 左下(样本 transform 的约定)。
 
     坐标取的是地毯最后一个像素,不是矩形边界:box=(100,200,700,600) 的白像素下标是
-    x 100..699、y 200..599,把 700 当角会把图案铺到地毯外面一列。
+    x 100..699、y 200..599。四边形要比地毯**外扩 1px**(否则毯边那一列像素在
+    双线性采样时会取到图案补边,深色图案边上会露出一圈浅色描边),所以四条边
+    落在 99..699 / 199..599 而不是正好压在边界像素上。
     """
     array = _scene(box=(100, 200, 700, 600))
     quad = find_rug_quad(largest_component(white_mask(array)))
 
     assert len(quad) == 4
-    assert quad == [(100, 200), (699, 200), (699, 599), (100, 599)]
+    assert quad == [(99, 199), (700, 199), (700, 600), (99, 600)]
 
 
 def test_find_rug_quad_handles_a_tilted_rug():
@@ -82,6 +84,43 @@ def test_find_rug_quad_handles_a_tilted_rug():
         assert any(
             abs(x - expected[0]) <= 3 and abs(y - expected[1]) <= 3 for x, y in points
         ), f"缺少角 {expected},实际 {sorted(points)}"
+
+
+def test_find_rug_quad_surrounds_a_rounded_rug():
+    """圆角地毯的四角必须落在直边交点上,四边形要把整张地毯**包住**。
+
+    极值法取到的是圆角的切点,连出来是内接四边形,四条直边都往毯心缩一圈;
+    图案只铺到四边形为止,那一圈就铺不到图案,成品会像凭空多了一圈包边。
+    """
+    array = np.full((800, 800, 3), 40, dtype=np.uint8)
+    rug = Image.new("L", (800, 800), 0)
+    ImageDraw.Draw(rug).rounded_rectangle([150, 250, 650, 600], radius=60, fill=255)
+    mask = np.asarray(rug) == 255
+    array[mask] = (255, 255, 255)
+
+    quad = find_rug_quad(mask)
+    polygon = np.asarray(quad, dtype=np.float64)
+    ys, xs = np.nonzero(mask)
+    inside = _points_inside(polygon, np.stack([xs, ys], axis=1))
+
+    # 只允许边缘一两个像素的取整误差
+    assert (~inside).sum() <= 4, f"有 {(~inside).sum()} 个毯面像素落在四边形外"
+    # 四边形也不能无限大:面积不超过地毯的 1.15 倍(否则图案被明显拉伸)
+    area = 0.5 * abs(
+        sum(quad[i][0] * quad[(i + 1) % 4][1] - quad[(i + 1) % 4][0] * quad[i][1] for i in range(4))
+    )
+    assert area <= mask.sum() * 1.15
+
+
+def _points_inside(polygon: np.ndarray, points: np.ndarray) -> np.ndarray:
+    """凸四边形包含判定(顺时针环,叉积同号)。"""
+    result = np.ones(len(points), dtype=bool)
+    for index in range(len(polygon)):
+        x1, y1 = polygon[index]
+        x2, y2 = polygon[(index + 1) % len(polygon)]
+        cross = (x2 - x1) * (points[:, 1] - y1) - (y2 - y1) * (points[:, 0] - x1)
+        result &= cross >= -0.5
+    return result
 
 
 def test_find_rug_quad_rejects_empty_mask():
