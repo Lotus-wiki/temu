@@ -529,6 +529,15 @@ class TaskRecord:
 
 
 @dataclass(frozen=True)
+class MockupImage:
+    """套图成品的一张图:轮播图或 SKU 预览图,按 sortNo 排序后就是商品图集。"""
+
+    object_key: str
+    image_type: str
+    sort_no: int
+
+
+@dataclass(frozen=True)
 class PublishItem:
     sub_task_id: int
     task_id: int
@@ -537,6 +546,7 @@ class PublishItem:
     status_text: str
     error_message: str | None = None
     preview_image_object_key: str | None = None
+    mockup_images: tuple[MockupImage, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -657,10 +667,25 @@ def parse_publish_items(data: dict) -> list[PublishItem]:
             status_text=str(r.get("statusText") or ""),
             error_message=r.get("errorMessage"),
             preview_image_object_key=r.get("previewImageObjectKey"),
+            mockup_images=_parse_mockup_images(r.get("mockupImages")),
         )
         for r in _as_list(data.get("records"))
         if isinstance(r, dict)
     ]
+
+
+def _parse_mockup_images(raw: object) -> tuple[MockupImage, ...]:
+    """套图成品图集,按 sortNo 升序;没 objectKey 的条目渲染不出图,直接丢掉。"""
+    images = [
+        MockupImage(
+            object_key=str(item.get("objectKey") or ""),
+            image_type=str(item.get("imageType") or ""),
+            sort_no=_to_int(item.get("sortNo")) or 0,
+        )
+        for item in _as_list(raw)
+        if isinstance(item, dict) and item.get("objectKey")
+    ]
+    return tuple(sorted(images, key=lambda image: image.sort_no))
 
 
 def parse_goods_detail(data: dict) -> GoodsDetail:

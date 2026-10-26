@@ -16,13 +16,23 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
+
+import httpx
 
 from temu_pod.cn_client import CnError
+from temu_pod.config import PUBLIC_ASSET_BASE_URL
 from temu_pod.gallery import ALLOWED_SUFFIXES
+from temu_pod.models import MockupImage
 from temu_pod.pipeline import PublishUncertain, publish_and_wait, sync_job
 from temu_pod.settings import AppConfig, validate_config
-from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH, derive_phase
+from temu_pod.tasks import (
+    PHASE_FAILED,
+    PHASE_PUBLISHING,
+    PHASE_SUCCESS,
+    PHASE_WAIT_PUBLISH,
+    derive_phase,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -52,11 +62,18 @@ class ServerContext:
     client_factory: Callable[[], Any] | None = None
     # 发布后的轮询间隔;测试里调小,生产保持 5 秒
     publish_interval_s: float = 5.0
+    # 缩略图代理用的只读 HTTP 客户端;测试注入 MockTransport,生产用默认
+    asset_http: httpx.Client | None = None
 
     def make_client(self) -> Any:
         if self.client_factory is None:
             raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "服务未配置平台客户端")
         return self.client_factory()
+
+    def make_asset_http(self) -> httpx.Client:
+        if self.asset_http is not None:
+            return self.asset_http
+        return httpx.Client(follow_redirects=True)
 
 
 class _ApiError(Exception):
@@ -104,6 +121,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, body: bytes, content_type: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -339,14 +364,35 @@ class Handler(BaseHTTPRequestHandler):
         batch = self.context.reports.get_batch(batch_id)
         if batch is None:
             raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到批次 {batch_id}")
+        jobs = self.context.reports.list_jobs_of_batch(batch_id)
         self._send_json(
             {
                 "batch": batch,
-                "items": [
-                    _run_item(job)
-                    for job in self.context.reports.list_jobs_of_batch(batch_id)
-                ],
+                "items": [_run_item(job, self.context) for job in jobs],
             }
+        )
+
+    def _get_media(self, params: dict, query: dict) -> None:
+        """把 OSS 公共资源代理回本机:页面不引外网,也不碰平台 token。
+
+        只接受图库/渲染产物的相对 objectKey(如 render-result/...jpg),逐段编码
+        拼到公共 OSS 域名后原样转发;不带 Authorization 头。
+        """
+        key = (query.get("key") or [""])[0]
+        if not _valid_object_key(key):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "图片 key 不合法")
+
+        url = f"{PUBLIC_ASSET_BASE_URL.rstrip('/')}/" + "/".join(
+            quote(segment, safe="") for segment in key.split("/")
+        )
+        http = self.context.make_asset_http()
+        try:
+            response = http.get(url)
+        except httpx.HTTPError as exc:
+            raise _ApiError(HTTPStatus.BAD_GATEWAY, f"取图失败:{exc}") from None
+        self._send_bytes(
+            response.content,
+            response.headers.get("content-type", "image/jpeg"),
         )
 
     # ---- 写接口 ----
@@ -498,8 +544,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"job": synced})
 
 
-def _run_item(job: dict) -> dict:
-    return {
+def _run_item(job: dict, context: ServerContext) -> dict:
+    item = {
         "jobId": job["id"],
         "pattern": Path(job.get("pattern_path") or "").name,
         "phase": job.get("phase"),
@@ -507,7 +553,66 @@ def _run_item(job: dict) -> dict:
         "pictureNo": job.get("picture_no"),
         "spu": job.get("spu_list"),
         "taskId": job.get("task_id"),
+        "updatedAt": job.get("updated_at"),
     }
+    events = context.reports.list_events(job["id"])
+    item["steps"] = [event["step"] for event in events]
+    item["events"] = events
+    images = _mockup_images_for(job, context)
+    if images:
+        item["images"] = images
+    return item
+
+
+def _mockup_images_for(job: dict, context: ServerContext) -> list[dict]:
+    """套图成品图集,只在渲染完成后才去平台取,供前端画缩略图。
+
+    失败也不影响批次详情:图拿不到就少画一组缩略图,别让轮询接口崩掉。
+    """
+    task_id = job.get("task_id")
+    phase = job.get("phase")
+    if not task_id or phase not in _RENDERED_PHASES:
+        return []
+    client = context.make_client()
+    try:
+        items = client.get_publish_items(int(task_id))
+    except CnError:
+        return []
+    finally:
+        client.close()
+    if not items:
+        return []
+    images = items[0].mockup_images or []
+    if not images and items[0].preview_image_object_key:
+        images = (MockupImage(items[0].preview_image_object_key, "PREVIEW", 0),)
+    return [
+        {
+            "url": _media_url(image.object_key),
+            "imageType": image.image_type,
+            "sortNo": image.sort_no,
+        }
+        for image in images
+    ]
+
+
+def _media_url(object_key: str) -> str:
+    """缩略图走本机代理,key 原样放进查询串,由 /api/media 负责编码。"""
+    return f"/api/media?key={quote(object_key, safe='')}"
+
+
+def _valid_object_key(key: str) -> bool:
+    """只放行图库/渲染产物的相对 objectKey,把它当成跳板去拉任意 URL 就危险了。"""
+    if not key or "\\" in key or key.startswith("/") or "://" in key or key.startswith(".."):
+        return False
+    # 逐段校验:不允许 .. 与空段(如 a//b),也不允许绝对路径成分
+    segments = key.split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        return False
+    return True
+
+
+# 套图已经渲染完成的阶段:这些阶段的 job 才有成品图集可看
+_RENDERED_PHASES = {PHASE_WAIT_PUBLISH, PHASE_PUBLISHING, PHASE_SUCCESS, PHASE_FAILED}
 
 
 def _basename(name: str) -> str:
@@ -591,6 +696,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/goods/(?P<goods_id>\d+)/skus$"), "_get_goods_skus"),
     ("GET", re.compile(r"^/api/goods/(?P<goods_id>\d+)/templates$"), "_get_goods_templates"),
     ("GET", re.compile(r"^/api/runs/(?P<id>\d+)$"), "_get_run"),
+    ("GET", re.compile(r"^/api/media$"), "_get_media"),
     ("PUT", re.compile(r"^/api/config$"), "_put_config"),
     ("POST", re.compile(r"^/api/patterns$"), "_post_patterns"),
     ("POST", re.compile(r"^/api/runs$"), "_post_runs"),

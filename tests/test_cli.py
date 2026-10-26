@@ -183,3 +183,95 @@ def test_templates_lists_system_and_custom(tmp_path, monkeypatch, capsys):
     assert "系统模板" in out and "自建模板" in out
     assert "2070" in out and "矩形地垫2" in out
     assert "CAROUSEL=2" in out and "SKU_PREVIEW=1" in out
+
+
+# ---- 计划四:template-build ----
+
+
+def _scene_png(path):
+    import numpy as np
+    from PIL import Image
+
+    array = np.zeros((800, 800, 3), dtype=np.uint8)
+    array[:, :] = (200, 190, 180)
+    array[200:600, 100:700] = (255, 255, 255)
+    Image.fromarray(array).save(path)
+    return path
+
+
+def test_template_build_defaults_to_dry_run(tmp_path, monkeypatch, capsys):
+    """默认只产出本地资产,绝不联网 —— 写操作必须显式加 --upload。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    scene = _scene_png(tmp_path / "scene.png")
+
+    def boom():
+        raise AssertionError("dry-run 不该构造客户端")
+
+    monkeypatch.setattr(cli, "_make_client", boom)
+
+    assert cli.main(["template-build", "--scene", str(scene), "--name", "测试模板"]) == 0
+    out = capsys.readouterr().out
+    assert "dry-run" in out
+    assert "preview_01.png" in out
+
+    output = tmp_path / "templates" / "scene"
+    assert (output / "slice_01.json").is_file()
+    assert (output / "template.psd").is_file()
+    assert (output / "layer_01_001.png").is_file()
+
+
+def test_template_build_reports_bad_scene(tmp_path, monkeypatch, capsys):
+    """整张白图抠不出地毯,要明确报错而不是产出一个盖满全图的模板。"""
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    from PIL import Image
+
+    scene = tmp_path / "white.png"
+    Image.new("RGB", (800, 800), (255, 255, 255)).save(scene)
+
+    assert cli.main(["template-build", "--scene", str(scene), "--name", "x"]) == 1
+    assert "占满" in capsys.readouterr().err
+
+
+def test_template_build_missing_scene_returns_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+
+    assert cli.main(["template-build", "--scene", str(tmp_path / "nope.png"), "--name", "x"]) == 1
+    assert "找不到场景图" in capsys.readouterr().err
+
+
+def test_template_build_upload_creates_the_template(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TEMU_POD_DATA_DIR", str(tmp_path))
+    scene = _scene_png(tmp_path / "scene.png")
+    created = {}
+
+    class FakeClient:
+        def upload_files(self, files, *, scene_code, biz_type):
+            # 每个文件给一对唯一 ID,顺便记下 sceneCode 顺序
+            created.setdefault("scenes", []).append(scene_code)
+            return [
+                {"fileId": 100 + index, "objectKey": f"v2/{scene_code}/{index}"}
+                for index, _ in enumerate(files)
+            ]
+
+        def request(self, method, path, **kwargs):
+            created["path"] = path
+            created["body"] = kwargs["json"]
+            return {"templateId": 4242}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "_make_client", lambda: FakeClient())
+
+    assert cli.main(
+        ["template-build", "--scene", str(scene), "--name", "测试模板", "--upload"]
+    ) == 0
+    assert created["path"] == "/merchant/mockup-templates"
+    body = created["body"]
+    assert body["templateName"] == "测试模板"
+    file_entry = body["files"][0]
+    assert file_entry["slices"][0]["sliceParseJsonFileId"] is not None
+    # 切片 JSON 里引用的资产 ID 必须来自上传结果
+    asset_ids = {a["fileId"] for a in file_entry["slices"][0]["sliceParseJson"]["assets"]}
+    assert all(isinstance(file_id, int) for file_id in asset_ids)
+    assert "templateId" in capsys.readouterr().out

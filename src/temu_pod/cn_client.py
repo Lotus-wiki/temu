@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -40,6 +41,20 @@ _LONG_TIMEOUT = httpx.Timeout(180.0)
 
 # 到期前多久主动刷新
 _REFRESH_MARGIN = timedelta(seconds=60)
+
+# 通用文件上传:平台前端一批 100 个、并发 10(见 mockupTemplateUpload 的 fl/Gd)
+_UPLOAD_BATCH_SIZE = 100
+_UPLOAD_CONCURRENCY = 10
+
+
+def _file_descriptor(item: dict, scene_code: str, biz_type: str) -> dict:
+    return {
+        "sceneCode": scene_code,
+        "fileName": item["name"],
+        "fileSize": len(item["content"]),
+        "contentType": item.get("content_type") or "application/octet-stream",
+        "bizType": biz_type,
+    }
 
 
 class CnError(Exception):
@@ -295,6 +310,96 @@ class CnClient:
         response = self._http.put(upload_url, content=content, headers=headers or {})
         if response.status_code >= 400:
             raise CnError(response.status_code, f"OSS 上传失败: HTTP {response.status_code}")
+
+    # ---- 通用文件上传(套图模板资产走这条) ----
+
+    def upload_files(
+        self,
+        files: list[dict],
+        *,
+        scene_code: str,
+        biz_type: str,
+    ) -> list[dict]:
+        """按平台三段式上传一批文件,返回与入参同序的 `[{fileId, objectKey}]`。
+
+        每项入参:`{name, content, content_type}`。`scene_code`/`biz_type` 就是请求体里
+        的 sceneCode/bizType(切片资产是 MOCKUP_TEMPLATE_ASSET / MOCKUP_TEMPLATE)。
+
+        一次没传完不重试:OSS 是否收下由响应决定,失败就报错让人重跑,
+        避免把同一份资产传成多个 objectKey。
+        """
+        if not files:
+            return []
+        if self._tokens is None:
+            raise AuthRequired("写操作需要登录")
+
+        results: list[dict] = []
+        for start in range(0, len(files), _UPLOAD_BATCH_SIZE):
+            batch = files[start : start + _UPLOAD_BATCH_SIZE]
+            results.extend(self._upload_batch(batch, scene_code, biz_type))
+        return results
+
+    def _upload_batch(self, batch: list[dict], scene_code: str, biz_type: str) -> list[dict]:
+        descriptors = [_file_descriptor(item, scene_code, biz_type) for item in batch]
+        data = self.request("POST", "/common/file/upload-tokens", json={"files": descriptors})
+        tokens = data if isinstance(data, list) else []
+        if len(tokens) != len(batch):
+            raise CnError(
+                0,
+                f"upload-tokens 返回 {len(tokens)} 项,与提交的 {len(batch)} 个文件对不上",
+            )
+
+        # 并发 10 是前端的行为;这里按同样的节奏,避免大批量时把 OSS 打满
+        with ThreadPoolExecutor(max_workers=min(_UPLOAD_CONCURRENCY, len(batch))) as pool:
+            futures = [
+                pool.submit(
+                    self._put_one, item, token, scene_code
+                )
+                for item, token in zip(batch, tokens)
+            ]
+            for future in futures:
+                future.result()
+
+        confirmed = [
+            {
+                **descriptor,
+                "objectKey": token.get("objectKey"),
+                "fileId": token.get("fileId"),
+            }
+            for descriptor, token in zip(descriptors, tokens)
+        ]
+        data = self.request("POST", "/common/file/confirms", json={"files": confirmed})
+        items = data if isinstance(data, list) else []
+        return [
+            {
+                "fileId": (items[index] or {}).get("fileId") or token.get("fileId"),
+                "objectKey": (items[index] or {}).get("objectKey") or token.get("objectKey"),
+            }
+            if index < len(items) and isinstance(items[index], dict)
+            else {"fileId": token.get("fileId"), "objectKey": token.get("objectKey")}
+            for index, token in enumerate(tokens)
+        ]
+
+    def _put_one(self, item: dict, token: dict, scene_code: str) -> None:
+        upload_url = str(token.get("uploadUrl") or "")
+        if not upload_url:
+            raise CnError(0, f"{item['name']} 没有拿到上传地址")
+        headers = token.get("headers") if isinstance(token.get("headers"), dict) else {}
+        try:
+            response = self._http.put(upload_url, content=item["content"], headers=headers)
+        except httpx.HTTPError as exc:
+            raise NetworkError(f"上传 {item['name']} 时网络中断:{exc}") from exc
+        if response.status_code >= 400:
+            raise CnError(
+                response.status_code,
+                f"上传 {item['name']} 失败: OSS HTTP {response.status_code}",
+            )
+
+    def retry_failed(self, task_id: int) -> None:
+        self.request("POST", "/merchant/task/retry-failed", json={"taskId": task_id})
+
+    def delete_task(self, task_id: int) -> None:
+        self.request("POST", "/merchant/task/delete", json={"taskId": task_id})
 
     def confirm_gallery_uploads(
         self, gallery_image_ids: list[int]

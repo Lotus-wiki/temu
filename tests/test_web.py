@@ -15,6 +15,7 @@ import pytest
 from helpers import _fixture, _tiny_png, make_client
 from test_pipeline import _scripted_client
 
+from temu_pod.config import PUBLIC_ASSET_BASE_URL
 from temu_pod.reports import ReportStore
 from temu_pod.settings import AppConfig, SettingsStore
 from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH
@@ -1056,3 +1057,177 @@ def test_frontend_offers_sync_button_for_waiting_jobs():
     assert "/sync`" in source or "/sync\"" in source
     assert "function syncJob" in source
     assert "核对" in source
+
+
+# ---- 网页工作台:运行进度 / 图集缩略图 / 暗夜模式 ----
+
+
+def _serve(tmp_path, *, client_factory, reports: ReportStore | None = None):
+    """起一个后台服务,测试结束时由调用方收尾。"""
+    reports = reports or ReportStore(tmp_path / "r.db")
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        static_dir=STATIC_DIR,
+        client_factory=client_factory,
+        publish_interval_s=0.01,
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    return f"http://127.0.0.1:{httpd.server_address[1]}", httpd, thread
+
+
+def test_run_items_include_job_progress_steps(web):
+    """开始之后要能看出程序正在干什么:每件货带上已完成步骤与事件时间线。"""
+    batch_id = web.reports.create_batch(96, 1208, "x", total=1)
+    job_id = web.reports.create_job(96, 1208, "a.png", batch_id=batch_id)
+    web.reports.add_event(job_id, "upload", "1 张")
+    web.reports.add_event(job_id, "title", "1 张")
+
+    detail = httpx.get(f"{web.base}/api/runs/{batch_id}").json()
+    item = detail["items"][0]
+    assert item["steps"] == ["upload", "title"]
+    assert item["events"][-1]["step"] == "title"
+    assert item["updatedAt"]
+
+
+def test_run_items_include_mockup_thumbnails_once_rendered(tmp_path):
+    """套图完成后把成品图集带给页面:对象 key 换成同源地址,页面不直连外网。"""
+    reports = ReportStore(tmp_path / "r.db")
+    base, httpd, thread = _serve(
+        tmp_path, client_factory=lambda: _scripted_client([]), reports=reports
+    )
+    try:
+        batch_id = reports.create_batch(96, 1208, "x", total=1)
+        job_id = reports.create_job(96, 1208, "a.png", batch_id=batch_id)
+        reports.record(job_id, task_id=20562, phase=PHASE_WAIT_PUBLISH)
+
+        detail = httpx.get(f"{base}/api/runs/{batch_id}").json()
+        item = detail["items"][0]
+        images = item["images"]
+        assert len(images) == 9  # 夹具里这个子任务渲染了 9 张
+        assert all(url.startswith(f"/api/media?key=") for url in (i["url"] for i in images))
+        assert [i["sortNo"] for i in images] == list(range(9))
+        assert images[0]["imageType"] == "SKU_PREVIEW"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_run_items_omit_images_before_mockup(tmp_path):
+    """还没套完图时不要多打一次平台接口,也不要给空图集让前端画出空架子。"""
+    calls: list[str] = []
+    reports = ReportStore(tmp_path / "r.db")
+    base, httpd, thread = _serve(
+        tmp_path, client_factory=lambda: _scripted_client(calls), reports=reports
+    )
+    try:
+        batch_id = reports.create_batch(96, 1208, "x", total=1)
+        job_id = reports.create_job(96, 1208, "a.png", batch_id=batch_id)
+        reports.record(job_id, task_id=20562, phase="MOCKUP")
+
+        detail = httpx.get(f"{base}/api/runs/{batch_id}").json()
+        assert "images" not in detail["items"][0]
+        assert not any("publish-items" in call for call in calls)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_media_route_proxies_public_asset_without_credentials(tmp_path):
+    """缩略图走本机代理:页面不引外网,代理也只带 OSS 公共地址、不带 token。"""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["headers"] = dict(request.headers)
+        return httpx.Response(200, content=b"\x89PNG\r\n", headers={"content-type": "image/png"})
+
+    reports = ReportStore(tmp_path / "r.db")
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        static_dir=STATIC_DIR,
+        client_factory=lambda: _scripted_client([]),
+        asset_http=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        key = "render-result/20562/2276898/22475125_f7f06b0a753b.jpg"
+        response = httpx.get(f"{base}/api/media", params={"key": key})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert seen["url"] == f"{PUBLIC_ASSET_BASE_URL}/render-result/20562/2276898/22475125_f7f06b0a753b.jpg"
+        assert "authorization" not in {name.lower() for name in seen["headers"]}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_media_route_rejects_unknown_keys(tmp_path):
+    """key 只允许图库/渲染产物的前缀,别把本机变成任意 URL 的跳板。"""
+    reports = ReportStore(tmp_path / "r.db")
+    context = ServerContext(
+        reports=reports,
+        settings=SettingsStore(tmp_path / "s.db"),
+        static_dir=STATIC_DIR,
+        client_factory=lambda: _scripted_client([]),
+    )
+    httpd = create_server(port=0, context=context)
+    thread = threading.Thread(target=lambda: httpd.serve_forever(poll_interval=0.02), daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+        for key in ("../secret.txt", "http://evil.example/x.png", "v2/../x.png", ""):
+            assert httpx.get(f"{base}/api/media", params={"key": key}).status_code in (400, 404)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def test_frontend_renders_run_progress_and_thumbnails():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    # 进度条/阶段提示
+    assert "progress" in source
+    # 缩略图与点击预览(图地址由后端给同源 /api/media,前端不能写死外网域名)
+    assert "renderImages" in source
+    assert "lightbox" in source
+    assert "image.url" in source
+    assert "oss-cn-hangzhou" not in source
+    assert 'id="lightbox"' in html
+
+
+def test_frontend_has_theme_toggle_that_persists():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "data-theme" in source
+    assert "localStorage" in source
+    assert 'id="theme"' in html
+
+
+def test_hidden_overlays_stay_hidden():
+    """`hidden` 属性会被 CSS 的 display 覆盖:带 display 的遮罩必须显式写 [hidden]。"""
+    css = (STATIC_DIR / "app.css").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert 'id="lightbox"' in html and "hidden" in html
+    # 遮罩用 flex 居中,所以必须有 [hidden] 覆盖,否则一打开页面就铺满全屏
+    assert ".lightbox[hidden]" in css
+
+
+def test_stylesheet_defines_dark_theme_variables():
+    """暗夜模式靠覆盖 CSS 变量实现,不能有写死的浅色背景漏出来。"""
+    css = (STATIC_DIR / "app.css").read_text(encoding="utf-8")
+    assert ':root[data-theme="dark"]' in css
+    assert "prefers-color-scheme" not in css or "data-theme" in css
+    # 页面里凡是背景色都应来自变量,便于暗色覆盖
+    assert "background: #f6f8fa" not in css
+    assert "background: #eaeef2" not in css

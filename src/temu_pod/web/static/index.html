@@ -9,85 +9,94 @@
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-  <header>
-    <h1>temu-pod</h1>
+  <header class="topbar">
+    <h1 class="brand">temu-pod</h1>
     <nav>
       <button type="button" data-tab="run" class="active">上架</button>
       <button type="button" data-tab="config">配置</button>
       <button type="button" data-tab="history">历史</button>
     </nav>
+    <span class="spacer"></span>
+    <button id="theme" type="button" class="theme-toggle" title="切换明暗主题">暗夜模式</button>
   </header>
 
-  <p id="status" class="status" role="status"></p>
+  <div class="statusbar">
+    <p id="status" class="status" role="status"></p>
+  </div>
 
   <main>
     <!-- 上架 -->
     <section id="tab-run">
-      <div id="drop" class="drop">
-        <input type="file" id="files" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple>
-        <p>把图案拖到这里,或点上面的选择框(可多选)</p>
-      </div>
-      <ul id="picked" class="picked"></ul>
+      <div class="card">
+        <div id="drop" class="drop">
+          <input type="file" id="files" accept=".png,.jpg,.jpeg,image/png,image/jpeg" multiple>
+          <p>把图案拖到这里,或点上面的选择框(可多选)</p>
+        </div>
+        <ul id="picked" class="picked"></ul>
 
-      <div class="row">
-        <label>品类
-          <select id="category"></select>
-        </label>
-        <label class="grow">基础标题
-          <input id="base-title" type="text" placeholder="例如:化妆包" autocomplete="off">
-        </label>
-        <button id="start" type="button" class="primary">开始</button>
+        <div class="row">
+          <label>品类
+            <select id="category"></select>
+          </label>
+          <label class="grow">基础标题
+            <input id="base-title" type="text" placeholder="例如:化妆包" autocomplete="off">
+          </label>
+          <button id="start" type="button" class="primary">开始</button>
+        </div>
+
+        <p class="hint">标题前缀、违禁词、SKU 子集、套图模板都取自「配置」页;发布必须逐条点按钮并确认。</p>
       </div>
 
-      <p class="hint">标题前缀、违禁词、SKU 子集、套图模板都取自「配置」页;发布必须逐条点按钮并确认。</p>
       <ul id="items" class="items"></ul>
     </section>
 
     <!-- 配置 -->
     <section id="tab-config" hidden>
-      <h2>标题</h2>
-      <div class="row">
-        <label>前缀
-          <input id="cfg-prefix" type="text" autocomplete="off">
+      <div class="card">
+        <h2>标题</h2>
+        <div class="row">
+          <label>前缀
+            <input id="cfg-prefix" type="text" autocomplete="off">
+          </label>
+          <label class="grow">后缀
+            <input id="cfg-suffix" type="text" autocomplete="off">
+          </label>
+        </div>
+        <label class="block">违禁词(每行一个,留空表示不限制)
+          <textarea id="cfg-blocked" rows="4"></textarea>
         </label>
-        <label class="grow">后缀
-          <input id="cfg-suffix" type="text" autocomplete="off">
-        </label>
+
+        <h2>品类映射</h2>
+        <table class="table">
+          <thead>
+            <tr><th>名称</th><th>goodsId</th><th>presetId</th><th>storeIds</th><th>SKU</th><th>模板</th><th>操作</th></tr>
+          </thead>
+          <tbody id="cfg-categories"></tbody>
+        </table>
+
+        <div class="row">
+          <label>名称 <input id="new-key" type="text" placeholder="化妆包" autocomplete="off"></label>
+          <label>goodsId <input id="new-goods" type="number" min="1" autocomplete="off"></label>
+          <label>presetId <input id="new-preset" type="number" min="1" autocomplete="off"></label>
+          <label>storeIds <input id="new-stores" type="text" placeholder="1216,1217" autocomplete="off"></label>
+          <button id="add-category" type="button">添加品类</button>
+        </div>
+
+        <h2>SKU 选择</h2>
+        <p class="hint" id="sku-title">点品类行里的「选 SKU」拉取平台现有 SKU;全不勾 = 发全部,勾几个 = 只发这几个。</p>
+        <ul id="sku-list" class="skus"></ul>
+        <button id="apply-sku" type="button">应用到该品类</button>
+
+        <h2>套图模板</h2>
+        <p class="hint" id="template-title">点品类行里的「选模板」从平台模板里挑;不勾 = 沿用系统默认模板,系统一个都没有时(例如地垫)必须勾。</p>
+        <ul id="template-list" class="skus"></ul>
+        <button id="apply-template" type="button">应用到该品类</button>
+
+        <p class="row">
+          <button id="save-config" type="button" class="primary">保存配置</button>
+          <span class="hint">保存后才对上架生效</span>
+        </p>
       </div>
-      <label class="block">违禁词(每行一个,留空表示不限制)
-        <textarea id="cfg-blocked" rows="4"></textarea>
-      </label>
-
-      <h2>品类映射</h2>
-      <table class="table">
-        <thead>
-          <tr><th>名称</th><th>goodsId</th><th>presetId</th><th>storeIds</th><th>SKU</th><th>模板</th><th>操作</th></tr>
-        </thead>
-        <tbody id="cfg-categories"></tbody>
-      </table>
-
-      <div class="row">
-        <label>名称 <input id="new-key" type="text" placeholder="化妆包" autocomplete="off"></label>
-        <label>goodsId <input id="new-goods" type="number" min="1" autocomplete="off"></label>
-        <label>presetId <input id="new-preset" type="number" min="1" autocomplete="off"></label>
-        <label>storeIds <input id="new-stores" type="text" placeholder="1216,1217" autocomplete="off"></label>
-        <button id="add-category" type="button">添加品类</button>
-      </div>
-
-      <h2>SKU 选择</h2>
-      <p class="hint" id="sku-title">点品类行里的「选 SKU」拉取平台现有 SKU;全不勾 = 发全部,勾几个 = 只发这几个。</p>
-      <ul id="sku-list" class="skus"></ul>
-      <button id="apply-sku" type="button">应用到该品类</button>
-
-      <h2>套图模板</h2>
-      <p class="hint" id="template-title">点品类行里的「选模板」从平台模板里挑;不勾 = 沿用系统默认模板,系统一个都没有时(例如地垫)必须勾。</p>
-      <ul id="template-list" class="skus"></ul>
-      <button id="apply-template" type="button">应用到该品类</button>
-
-      <p class="row">
-        <button id="save-config" type="button" class="primary">保存配置</button>
-        <span class="hint">保存后才对上架生效</span>
-      </p>
     </section>
 
     <!-- 历史 -->
@@ -97,6 +106,8 @@
       <div id="history-detail"></div>
     </section>
   </main>
+
+  <div id="lightbox" class="lightbox" hidden></div>
 
   <script src="/static/app.js"></script>
 </body>

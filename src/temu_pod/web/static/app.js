@@ -12,6 +12,14 @@ const PHASE_TEXT = {
   UNKNOWN: "未知",
 };
 
+// 跑一件货要经过的四个阶段(与后端事件 step 一一对应)。进度条按它画。
+const RUN_STAGES = [
+  { step: "upload", label: "上传" },
+  { step: "title", label: "标题" },
+  { step: "submit", label: "提交" },
+  { step: "mockup", label: "套图" },
+];
+
 const state = {
   files: [],
   config: null,
@@ -24,6 +32,30 @@ const state = {
   templateSelected: new Set(),
   templateHasSystem: true,
 };
+
+// ---- 明暗主题 ----
+
+const THEME_KEY = "temu-pod-theme";
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const label = document.getElementById("theme");
+  label.textContent = theme === "dark" ? "浅色模式" : "暗夜模式";
+}
+
+function initTheme() {
+  let theme = localStorage.getItem(THEME_KEY);
+  if (!theme) {
+    theme = "light";
+  }
+  applyTheme(theme);
+}
+
+function toggleTheme() {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  localStorage.setItem(THEME_KEY, next);
+  applyTheme(next);
+}
 
 // ---- 基础设施 ----
 
@@ -144,7 +176,7 @@ async function startRun() {
 
   const button = document.getElementById("start");
   button.disabled = true;
-  setStatus("正在上传图案…");
+  setStatus("正在上传图案…", "busy");
   try {
     const names = [];
     for (const file of state.files) {
@@ -169,7 +201,7 @@ async function startRun() {
     state.files = [];
     document.getElementById("files").value = "";
     renderPicked();
-    setStatus(`批次 ${created.batchId} 已提交,正在跑…`);
+    setStatus(`批次 ${created.batchId} 已提交,正在跑…`, "busy");
     startPolling();
   } catch (err) {
     setStatus(err.message, "error");
@@ -203,6 +235,13 @@ async function pollRun() {
         `批次 ${detail.batch.id} 结束:成功 ${detail.items.length - failed} 件,失败 ${failed} 件`,
         failed ? "error" : "ok"
       );
+    } else {
+      // 还在跑:状态条提示进度,让用户知道程序没卡住
+      const finished = Number(detail.batch.finished) || 0;
+      setStatus(
+        `批次 ${detail.batch.id} 进行中:${finished}/${detail.batch.total} 件`,
+        "busy"
+      );
     }
   } catch (err) {
     // 断网/服务重启都不该白屏:在状态条上说明,并继续轮询
@@ -212,10 +251,11 @@ async function pollRun() {
 
 function renderItems(detail) {
   const list = document.getElementById("items");
-  list.replaceChildren(...detail.items.map(renderItem));
+  const total = detail.items.length || 1;
+  list.replaceChildren(...detail.items.map((item, index) => renderItem(item, index, total)));
 }
 
-function renderItem(item) {
+function renderItem(item, index, total) {
   const failed = Boolean(item.error);
   const done = item.phase === "SUCCESS";
   const row = el("li", failed ? "failed" : done ? "done" : "");
@@ -251,7 +291,83 @@ function renderItem(item) {
   if (item.spu) meta.push(`SPU=${item.spu}`);
   if (item.error) meta.push(`错误=${item.error}`);
   row.append(el("div", "item-meta", meta.join(" · ")));
+
+  row.append(renderProgress(item));
+  renderImages(row, item);
   return row;
+}
+
+// ---- 运行进度 ----
+
+function renderProgress(item) {
+  const stages = RUN_STAGES.map((stage) => ({
+    ...stage,
+    done: (item.steps || []).includes(stage.step),
+  }));
+  const doneCount = stages.filter((stage) => stage.done).length;
+
+  // 这件货提交了 task 但还没到终态:最后一步之后画一个"进行中"的动画标记
+  const active = Boolean(item.taskId) && !item.error && item.phase !== "SUCCESS";
+  const box = el("div");
+
+  const track = el("div", "progress-track");
+  const fill = el("div", "progress-fill");
+  const total = item.phase === "SUCCESS" ? stages.length : stages.length + 1;
+  fill.style.width = `${Math.round((doneCount / total) * 100)}%`;
+  track.append(fill);
+  box.append(track);
+
+  const chips = el("div", "progress-steps");
+  stages.forEach((stage, index) => {
+    const isCurrent = active && doneCount === index;
+    const chip = el(
+      "span",
+      stage.done ? "step-chip done" : isCurrent ? "step-chip current" : "step-chip",
+      stage.label
+    );
+    chips.append(chip);
+  });
+  if (active) {
+    chips.append(el("span", "step-chip current", phaseText(item.phase)));
+  }
+  box.append(chips);
+  return box;
+}
+
+// ---- 套图成品缩略图 ----
+
+function renderImages(row, item) {
+  if (!item.images || !item.images.length) return;
+  const strip = el("div", "thumb-strip");
+  for (const image of item.images) {
+    const thumb = document.createElement("img");
+    thumb.className = "thumb";
+    thumb.src = image.url;
+    thumb.alt = `${item.pattern || ""} · 第 ${image.sortNo} 张`;
+    thumb.loading = "lazy";
+    thumb.addEventListener("click", () => openLightbox(image.url, thumb.alt));
+    strip.append(thumb);
+  }
+  row.append(strip);
+}
+
+function openLightbox(url, alt) {
+  const box = document.getElementById("lightbox");
+  box.replaceChildren();
+
+  const image = document.createElement("img");
+  image.src = url;
+  image.alt = alt || "";
+  box.append(image);
+
+  if (alt) box.append(el("div", "lightbox-meta", alt));
+  box.hidden = false;
+}
+
+function closeLightbox() {
+  const box = document.getElementById("lightbox");
+  box.hidden = true;
+  box.replaceChildren();
 }
 
 async function syncJob(item, button) {
@@ -708,9 +824,17 @@ function bind() {
   document.getElementById("apply-sku").addEventListener("click", applySku);
   document.getElementById("apply-template").addEventListener("click", applyTemplate);
   document.getElementById("refresh-history").addEventListener("click", loadHistory);
+  document.getElementById("theme").addEventListener("click", toggleTheme);
+
+  const lightbox = document.getElementById("lightbox");
+  lightbox.addEventListener("click", closeLightbox);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeLightbox();
+  });
 }
 
 async function boot() {
+  initTheme();
   bind();
   await loadConfig();
   if (!state.config.categories.length) {

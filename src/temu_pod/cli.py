@@ -9,13 +9,20 @@ from pathlib import Path
 
 from temu_pod.batch import run_batch
 from temu_pod.cn_client import CnClient, CnError
-from temu_pod.config import DEFAULT_TITLE_PREFIX, data_dir, db_path
+from temu_pod.config import (
+    DEFAULT_TITLE_PREFIX,
+    TEMPLATE_SLICE_SIZE,
+    data_dir,
+    db_path,
+)
+from temu_pod.imaging import ImageQualityError
 from temu_pod.models import PresetDetail, ShelfInit, Tokens, tokens_from_browser_json
 from temu_pod.pipeline import PublishUncertain, publish_and_wait, run_one, sync_job
 from temu_pod.reports import ReportStore
 from temu_pod.settings import SettingsStore
 from temu_pod.store import Store
 from temu_pod.tasks import PHASE_SUCCESS, derive_phase
+from temu_pod.template_pipeline import build_local_template, upload_template
 from temu_pod.web.runner import BatchRunner
 from temu_pod.web.server import ServerContext, create_server
 
@@ -314,6 +321,63 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_template_build(args: argparse.Namespace) -> int:
+    """场景图 → 本地模板资产;加 --upload 才真的在平台上建模板。"""
+    scene = Path(args.scene)
+    if not scene.is_file():
+        print(f"找不到场景图: {scene}", file=sys.stderr)
+        return 1
+    pattern = Path(args.pattern) if args.pattern else None
+    if pattern is not None and not pattern.is_file():
+        print(f"找不到图案图: {pattern}", file=sys.stderr)
+        return 1
+
+    output_dir = Path(args.output) if args.output else data_dir() / "templates" / scene.stem
+
+    try:
+        built = build_local_template(
+            scene,
+            pattern,
+            args.name,
+            output_dir,
+            threshold=args.threshold,
+            progress=lambda message: print(f"  {message}", flush=True),
+        )
+    except (ImageQualityError, ValueError) as exc:
+        print(f"制作模板失败: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"本地资产已就绪: {built.directory}")
+    print(f"  地毯四角: {built.quad}")
+    for asset in built.assets:
+        print(f"  - {asset.filename} ({asset.kind})")
+    print("  - slice_01.json / template.psd / mockup_template_cover.png")
+    print(f"先打开 {built.directory / 'preview_01.png'} 核对效果。")
+
+    if not args.upload:
+        print("\n这是 dry-run,没有上传任何东西。确认预览图没问题后加 --upload 创建模板。")
+        return 0
+
+    client = _make_client()
+    try:
+        result = upload_template(
+            client,
+            built,
+            args.name,
+            progress=lambda message: print(f"  {message}", flush=True),
+        )
+    except CnError as exc:
+        # 建模板不是幂等操作,失败不重试;先查平台有没有建出来再决定
+        print(f"创建模板失败: {exc}", file=sys.stderr)
+        print("请先用 templates 命令核对平台上是否已经建出这个模板,不要直接重跑。", file=sys.stderr)
+        return 1
+    finally:
+        client.close()
+
+    print(f"\n模板已创建: {result}")
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     reports = ReportStore(db_path())
     # 上次进程被杀时可能留下 RUNNING 的批次;启动时标 FAILED,历史页才不会假装还在跑
@@ -459,6 +523,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     sync.add_argument("--job-id", type=int, required=True)
     sync.set_defaults(func=_cmd_sync)
+
+    template_build = sub.add_parser(
+        "template-build",
+        help="用一张场景图做套图模板(默认只产出本地资产,加 --upload 才建到平台)",
+    )
+    template_build.add_argument("--scene", required=True, help="纯白地毯的场景图")
+    template_build.add_argument("--pattern", default=None, help="样板图案,用来渲染预览图")
+    template_build.add_argument("--name", required=True, help="模板名称")
+    template_build.add_argument("--output", default=None, help="资产输出目录(默认 data/templates/<场景名>)")
+    template_build.add_argument(
+        "--threshold",
+        type=int,
+        default=None,
+        help="纯白判定阈值(默认 240;场景偏灰时调低)",
+    )
+    template_build.add_argument(
+        "--upload",
+        action="store_true",
+        help="真的上传资产并创建模板(写操作;不加只做本地 dry-run)",
+    )
+    template_build.set_defaults(func=_cmd_template_build)
 
     serve = sub.add_parser("serve", help="启动本地网页(拖图、配置、历史)")
     serve.add_argument("--port", type=int, default=8765)

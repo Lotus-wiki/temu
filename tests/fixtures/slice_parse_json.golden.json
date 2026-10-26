@@ -1,0 +1,201 @@
+{
+  "index": 1,
+  "name": "组1",
+  "width": 800,
+  "height": 800,
+  "needMockup": true,
+  "layers": [
+    {
+      "type": "image",
+      "name": "1",
+      "field": "layer_01_001",
+      "blendMode": "normal",
+      "opacity": 1,
+      "clipping": false
+    },
+    {
+      "type": "image",
+      "name": "图层 21",
+      "field": "layer_01_002",
+      "blendMode": "normal",
+      "opacity": 1,
+      "clipping": false
+    },
+    {
+      "type": "replace",
+      "name": "换图1-1",
+      "slot": "A",
+      "patternField": "pattern",
+      "maskField": "mask_01_01",
+      "fit": "distort",
+      "blendMode": "normal",
+      "opacity": 1,
+      "fillOpacity": 1,
+      "sourceWidth": 828,
+      "sourceHeight": 343,
+      "transform": [
+        5,
+        429,
+        833,
+        429,
+        833,
+        772,
+        5,
+        772
+      ],
+      "sourceTransform": [
+        5,
+        429,
+        833,
+        429,
+        833,
+        772,
+        5,
+        772
+      ],
+      "sourceDescriptor": {
+        "schemaVersion": 3,
+        "layerProperties": {
+          "opacity": 1,
+          "blendMode": "normal",
+          "clipping": true,
+          "knockout": false
+        },
+        "placedLayer": {
+          "id": "959800ac-c533-744a-b6b9-f85ee093c4ef",
+          "placed": "8e6affe3-bb03-6847-8368-5c9800ff4984",
+          "type": "raster",
+          "pageNumber": 1,
+          "totalPages": 1,
+          "frameStep": {
+            "numerator": 0,
+            "denominator": 600
+          },
+          "duration": {
+            "numerator": 0,
+            "denominator": 600
+          },
+          "frameCount": 1,
+          "transform": [
+            5,
+            429,
+            833,
+            429,
+            833,
+            772,
+            5,
+            772
+          ],
+          "width": 828,
+          "height": 343,
+          "resolution": {
+            "value": 300,
+            "units": "Density"
+          },
+          "warp": {
+            "style": "none",
+            "value": 0,
+            "perspective": 0,
+            "perspectiveOther": 0,
+            "rotate": "horizontal",
+            "bounds": {
+              "top": {
+                "value": 429,
+                "units": "Pixels"
+              },
+              "left": {
+                "value": 5,
+                "units": "Pixels"
+              },
+              "bottom": {
+                "value": 772,
+                "units": "Pixels"
+              },
+              "right": {
+                "value": 833,
+                "units": "Pixels"
+              }
+            },
+            "uOrder": 4,
+            "vOrder": 4
+          },
+          "crop": 1,
+          "comp": -1,
+          "compInfo": {
+            "compID": -1,
+            "originalCompID": -1
+          }
+        }
+      },
+      "clipping": true,
+      "placedLayerId": "959800ac-c533-744a-b6b9-f85ee093c4ef",
+      "placedFile": "8e6affe3-bb03-6847-8368-5c9800ff4984",
+      "placedLayerType": "raster",
+      "crop": 1,
+      "left": 5,
+      "top": 429,
+      "width": 795,
+      "height": 343
+    },
+    {
+      "type": "image",
+      "name": "1",
+      "field": "layer_01_003",
+      "blendMode": "normal",
+      "opacity": 1,
+      "clipping": false
+    }
+  ],
+  "previewField": "preview_01",
+  "overlayBlendMode": "normal",
+  "overlayOpacity": 1,
+  "slots": [
+    {
+      "key": "换图1-1",
+      "slot": "A",
+      "patternField": "pattern",
+      "maskField": "mask_01_01",
+      "fit": "distort"
+    }
+  ],
+  "assets": [
+    {
+      "kind": "preview",
+      "fieldName": "preview_01",
+      "filename": "preview_01.png",
+      "fileId": 1587014,
+      "objectKey": "v2/mockup/template-preview/2026/10/23/fe073108-8899-4300-885c-10435daf141f.png"
+    },
+    {
+      "kind": "layer",
+      "fieldName": "layer_01_001",
+      "filename": "layer_01_001.png",
+      "fileId": 1587016,
+      "objectKey": "v2/mockup/template-asset/2026/10/23/a0fcab57-ae40-4bf3-add8-299f19e572cc.png"
+    },
+    {
+      "kind": "layer",
+      "fieldName": "layer_01_002",
+      "filename": "layer_01_002.png",
+      "fileId": 1587019,
+      "objectKey": "v2/mockup/template-asset/2026/10/23/2ca379dd-63e2-4ae8-96ae-b0743af8e7be.png"
+    },
+    {
+      "kind": "mask",
+      "fieldName": "mask_01_01",
+      "filename": "mask_01_01.png",
+      "fileId": 1587021,
+      "objectKey": "v2/mockup/template-asset/2026/10/23/cfb099b6-026e-474a-aaa4-f096bd52b542.png"
+    },
+    {
+      "kind": "layer",
+      "fieldName": "layer_01_003",
+      "filename": "layer_01_003.png",
+      "fileId": 1587023,
+      "objectKey": "v2/mockup/template-asset/2026/10/23/5a9b0813-c580-4b15-bf25-905e15e0592a.png"
+    }
+  ],
+  "warnings": [
+    "换图1-1 未找到配对“底图/蒙版”，已用该对象自身透明度生成 mask。"
+  ]
+}

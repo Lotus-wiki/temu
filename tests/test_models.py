@@ -251,6 +251,35 @@ def test_parse_publish_items_reads_spu():
     assert all(i.status == 4 and i.spu.isdigit() for i in items)
 
 
+def test_parse_publish_items_keeps_mockup_image_set():
+    """套图成品图集:网页上要做缩略图,不能只留一张预览图。"""
+    items = parse_publish_items(_fixture("publish_items.response.json")["data"])
+    first = items[0]
+    assert len(first.mockup_images) == 9
+    assert [i.sort_no for i in first.mockup_images] == list(range(9))
+    assert all(i.object_key.startswith("render-result/20562/2276898/") for i in first.mockup_images)
+    assert {i.image_type for i in first.mockup_images} == {"CAROUSEL", "SKU_PREVIEW"}
+
+
+def test_parse_publish_items_skips_entries_without_object_key():
+    items = parse_publish_items(
+        {
+            "records": [
+                {
+                    "subTaskId": 1,
+                    "mockupImages": [
+                        {"objectKey": "a.jpg", "sortNo": 2},
+                        {"imageType": "CAROUSEL"},  # 没 objectKey:渲染不出图,丢掉
+                        "not-a-dict",
+                        {"objectKey": "b.jpg", "sortNo": 1},
+                    ],
+                }
+            ]
+        }
+    )
+    assert [i.object_key for i in items[0].mockup_images] == ["b.jpg", "a.jpg"]
+
+
 def test_parse_goods_detail_reads_shipment_and_materials():
     goods = parse_goods_detail(_fixture("goods_detail.response.json")["data"])
     assert goods.goods_id == 96

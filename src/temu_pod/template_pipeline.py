@@ -1,0 +1,216 @@
+"""套图模板构建编排:一张场景图 → 本地资产目录 →(可选)平台模板。
+
+默认只做本地部分(dry-run):产出切片 PNG、切片 JSON、预览图和占位 PSD,让人先
+肉眼看预览图。只有显式 `upload=True` 才调平台写接口 —— 这和发布链路的纪律一致。
+
+纪律:
+- 上传前先把全部资产算完、写好;中途失败不会留下半个模板;
+- 建模板成功与否只报一次,失败**不重试**(templateName 不是幂等键,重试可能建出重复模板)。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from temu_pod.cn_client import CnClient
+from temu_pod.config import TEMPLATE_SLICE_SIZE
+from temu_pod.imaging import find_rug_quad, largest_component, load_rgb, white_mask
+from temu_pod.psd import minimal_psd
+from temu_pod.slice_json import build_slice_json, fill_asset_ids
+from temu_pod.slices import SliceAsset, build_slice
+from temu_pod.template_build import TemplatePlan, create_template
+
+# 这几个 sceneCode 与平台前端完全一致,改动会让 upload-tokens 校验失败
+SCENE_PSD = "MOCKUP_TEMPLATE_PSD"
+SCENE_PREVIEW = "MOCKUP_TEMPLATE_PREVIEW"
+SCENE_ASSET = "MOCKUP_TEMPLATE_ASSET"
+SCENE_PARSE_JSON = "MOCKUP_TEMPLATE_PARSE_JSON"
+BIZ_TYPE = "MOCKUP_TEMPLATE"
+
+_PSD_NAME = "template.psd"
+_COVER_NAME = "mockup_template_cover.png"
+
+
+@dataclass(frozen=True)
+class BuiltTemplate:
+    """dry-run 的产物:资产目录 + 待上传的素材。"""
+
+    directory: Path
+    assets: tuple[SliceAsset, ...]
+    slice_json: dict
+    quad: list[tuple[int, int]]
+    preview: SliceAsset
+
+
+def build_local_template(
+    scene_path: Path,
+    pattern_path: Path | None,
+    name: str,
+    output_dir: Path,
+    *,
+    size: int = TEMPLATE_SLICE_SIZE,
+    threshold: int | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> BuiltTemplate:
+    """把场景图做成一套本地资产,写到 `output_dir`。不联网。"""
+    notify = progress or (lambda _message: None)
+
+    notify("识别地毯区域")
+    rgb = load_rgb(scene_path)
+    mask = largest_component(
+        white_mask(rgb) if threshold is None else white_mask(rgb, threshold=threshold)
+    )
+    quad = find_rug_quad(mask)
+
+    notify("合成切片资产")
+    pattern = load_rgb(pattern_path) if pattern_path is not None else None
+    assets = build_slice(rgb, mask, quad, size=size, pattern=pattern)
+
+    # 四角要换算到切片坐标,切片 JSON 里的 transform 用的是切片像素
+    height, width = rgb.shape[0], rgb.shape[1]
+    scale_x = size / float(width)
+    scale_y = size / float(height)
+    slice_quad = [(x * scale_x, y * scale_y) for x, y in quad]
+    slice_json = build_slice_json(assets, slice_quad, size, index=1, name=name)
+
+    notify("写出资产目录")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for asset in assets:
+        asset.image.save(output_dir / asset.filename)
+    (output_dir / "slice_01.json").write_text(
+        json.dumps(slice_json, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (output_dir / _PSD_NAME).write_bytes(minimal_psd(size, size, layer_count=1))
+    cover = _cover_asset(assets)
+    cover.image.save(output_dir / _COVER_NAME)
+
+    notify(f"完成: {output_dir}")
+    return BuiltTemplate(
+        directory=output_dir,
+        assets=tuple(assets),
+        slice_json=slice_json,
+        quad=quad,
+        preview=_preview_asset(assets),
+    )
+
+
+def upload_template(
+    client: CnClient,
+    built: BuiltTemplate,
+    name: str,
+    *,
+    usage_type: str = "CAROUSEL",
+    progress: Callable[[str], None] | None = None,
+) -> dict:
+    """上传资产并创建模板。**写操作**:调用方必须先确认。
+
+    顺序:切片资产 → 切片 JSON → PSD → 封面 → 建模板。PSD 先传是因为它决定
+    `psdWidth/psdHeight`;切片 JSON 里的 fileId 在上传结果出来后回填。
+    """
+    notify = progress or (lambda _message: None)
+
+    notify("上传切片资产")
+    uploaded = client.upload_files(
+        [
+            {
+                "name": asset.filename,
+                "content": _png_bytes(asset),
+                "content_type": "image/png",
+            }
+            for asset in built.assets
+        ],
+        scene_code=SCENE_ASSET,
+        biz_type=BIZ_TYPE,
+    )
+    by_field = {
+        asset.field_name: (result["fileId"], result["objectKey"])
+        for asset, result in zip(built.assets, uploaded)
+    }
+    fill_asset_ids(built.slice_json, by_field)
+
+    notify("上传切片 JSON")
+    slice_json_bytes = json.dumps(built.slice_json, ensure_ascii=False).encode("utf-8")
+    json_upload = client.upload_files(
+        [
+            {
+                "name": "slice_01.json",
+                "content": slice_json_bytes,
+                "content_type": "application/json",
+            }
+        ],
+        scene_code=SCENE_PARSE_JSON,
+        biz_type=BIZ_TYPE,
+    )[0]
+
+    notify("上传 PSD")
+    psd_bytes = (built.directory / _PSD_NAME).read_bytes()
+    psd_upload = client.upload_files(
+        [{"name": _PSD_NAME, "content": psd_bytes, "content_type": "application/octet-stream"}],
+        scene_code=SCENE_PSD,
+        biz_type=BIZ_TYPE,
+    )[0]
+
+    notify("上传模板封面")
+    cover_upload = client.upload_files(
+        [
+            {
+                "name": _COVER_NAME,
+                "content": (built.directory / _COVER_NAME).read_bytes(),
+                "content_type": "image/png",
+            }
+        ],
+        scene_code=SCENE_PREVIEW,
+        biz_type=BIZ_TYPE,
+    )[0]
+
+    preview_field = built.slice_json["previewField"]
+    preview_id, _ = by_field[preview_field]
+
+    notify("创建模板")
+    plan = TemplatePlan(
+        name=name,
+        usage_type=usage_type,
+        psd_filename=_PSD_NAME,
+        psd_width=TEMPLATE_SLICE_SIZE,
+        psd_height=TEMPLATE_SLICE_SIZE,
+        psd_file_id=psd_upload["fileId"],
+        psd_object_key=psd_upload["objectKey"],
+        preview_file_id=cover_upload["fileId"],
+        preview_object_key=cover_upload["objectKey"],
+        slices=(
+            {
+                "sliceIndex": built.slice_json["index"],
+                "sliceName": built.slice_json["name"],
+                "sliceWidth": built.slice_json["width"],
+                "sliceHeight": built.slice_json["height"],
+                "needMockup": built.slice_json["needMockup"],
+                "sliceParseJsonFileId": json_upload["fileId"],
+                "sliceParseJsonObjectKey": json_upload["objectKey"],
+                "previewFileId": preview_id,
+                "previewObjectKey": by_field[preview_field][1],
+                "sliceParseJson": built.slice_json,
+            },
+        ),
+    )
+    return create_template(client, plan)
+
+
+def _png_bytes(asset: SliceAsset) -> bytes:
+    import io
+
+    buffer = io.BytesIO()
+    asset.image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _preview_asset(assets: tuple[SliceAsset, ...] | list[SliceAsset]) -> SliceAsset:
+    return next(asset for asset in assets if asset.kind == "preview")
+
+
+def _cover_asset(assets: tuple[SliceAsset, ...] | list[SliceAsset]) -> SliceAsset:
+    """模板封面用预览图转 RGB:封面只要给人看,带 alpha 反而可能被平台当透明图处理。"""
+    preview = _preview_asset(assets)
+    return SliceAsset(preview.field_name, "cover", preview.image.convert("RGB"))
