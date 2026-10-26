@@ -7,7 +7,10 @@ import pytest
 from PIL import Image, ImageDraw
 
 from temu_pod.imaging import (
+    DEFAULT_WHITE_THRESHOLD,
     ImageQualityError,
+    auto_threshold,
+    fill_holes,
     find_rug_quad,
     largest_component,
     white_mask,
@@ -95,3 +98,66 @@ def test_find_rug_quad_rejects_full_frame():
     array = np.full((800, 800, 3), 255, dtype=np.uint8)
     with pytest.raises(ImageQualityError, match="占满"):
         find_rug_quad(largest_component(white_mask(array)))
+
+
+def test_fill_holes_closes_texture_holes_without_growing():
+    """织物纹理会在纯白地毯里留小暗洞,填洞后应该变回实心,且边界不变宽。"""
+    array = _scene(box=(100, 200, 700, 600))
+    # 地毯内部撒一圈"织物纹理"暗点 + 一个大洞
+    array[300:500, 300:500][::4, ::4] = (235, 235, 235)
+    array[400:420, 400:500] = (230, 230, 230)
+
+    raw = white_mask(array)
+    assert not raw[410, 450]  # 洞确实是暗的
+    filled = fill_holes(largest_component(raw))
+    assert filled[410, 450]  # 洞被填掉
+    assert not filled[150, 400]  # 地毯外的墙地没被吃进来
+    assert not filled[150, 150]
+
+
+def test_fill_holes_does_not_bridge_gap_to_background_object():
+    """关键差异:地毯和背景白色物体(门框饰条)之间隔一条缝时,两者不该被焊成一块。
+
+    饰条本身是白色前景(不在填洞的管辖范围),真正要验证的是:缝隙处的背景
+    不会被填成前景,饰条和地毯仍是两个独立连通域。
+    """
+    array = _scene(box=(100, 200, 700, 600))
+    array[100:180, 300:500] = (255, 255, 255)  # 地毯上方一块白饰条,与地毯间有缝
+    filled = fill_holes(white_mask(array))
+    # 饰条和地毯之间的缝隙(背景)必须保持背景 —— 填洞把它填了才会把两者焊起来
+    assert not filled[190, 400]
+    assert filled[140, 400]  # 饰条是前景,保持不动
+    # 两个连通域分开:最大连通域不包含饰条
+    rug = largest_component(filled)
+    assert rug[400, 400]
+    assert not rug[140, 400]
+
+
+def test_fill_holes_keeps_mask_without_holes_unchanged():
+    array = _scene()
+    assert np.array_equal(fill_holes(white_mask(array)), white_mask(array))
+
+
+def test_auto_threshold_drops_below_default_for_offwhite_rug():
+    """地毯亮度众数低于 255 时,阈值要自动降,否则边缘被咬掉。"""
+    array = _scene(rug=(248, 248, 248))
+    assert auto_threshold(array) < DEFAULT_WHITE_THRESHOLD
+
+
+def test_auto_threshold_for_pure_white_rug_stays_near_default():
+    """纯白地毯众数 255,降 16 后是 239 —— 与默认 240 几乎重合,不该再往下掉。"""
+    array = _scene(rug=(255, 255, 255))
+    assert DEFAULT_WHITE_THRESHOLD - 1 <= auto_threshold(array) <= DEFAULT_WHITE_THRESHOLD
+
+
+def test_auto_threshold_boundary_for_dimmest_visible_rug():
+    """默认阈值 240 下可见的地毯,众数最低是 240 → 自适应阈值 224。"""
+    scene = np.full((800, 800, 3), 120, dtype=np.uint8)
+    scene[200:600, 100:700] = (240, 240, 240)
+    assert auto_threshold(scene) == 224
+
+
+def test_auto_threshold_keeps_default_when_no_white_found():
+    """默认阈值下连白色区域都没有:维持默认,让后续质量闸给出明确报错。"""
+    array = _scene(rug=(150, 150, 150))
+    assert auto_threshold(array) == DEFAULT_WHITE_THRESHOLD

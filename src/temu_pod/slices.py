@@ -35,8 +35,10 @@ _EDGE_SHADOW_RGB = (36, 36, 36)
 # 没有图案时预览用的占位色:一眼能看出是占位而不是真实效果
 _PLACEHOLDER_RGB = (110, 140, 170)
 
-# 图案四周补的边(像素):防双三次采样越界取到黑边
-_PATTERN_PAD = 8
+# 图案四周补的边(占切片边长的比例):防双三次采样越界取到黑边。
+# 补多少和四边形的透视强度有关——强透视下,四边形角上的像素反查到源图时
+# 会偏离图案边缘很远(实测约 10% 边长),补几个像素根本不够,毯面边上会留黑边。
+_PATTERN_PAD_RATIO = 0.1
 
 
 @dataclass(frozen=True)
@@ -193,15 +195,20 @@ def _render_preview(
         pattern_layer = pattern_image.resize((size, size), Image.LANCZOS)
 
     # 四边形边界正好压在图案边缘,双三次采样会越界取到 Pillow 的黑色填充,
-    # 在地毯边上留下一圈黑虚线。四周补几个像素的边缘复制,采样就始终有值。
+    # 在地毯边上留下一圈黑边。四周按比例补边,采样就始终有值。
+    pad = _pattern_pad(size)
     padded = np.pad(
-        np.asarray(pattern_layer), ((_PATTERN_PAD, _PATTERN_PAD), (_PATTERN_PAD, _PATTERN_PAD), (0, 0)),
-        mode="edge",
+        np.asarray(pattern_layer), ((pad, pad), (pad, pad), (0, 0)), mode="edge"
     )
     warped = _perspective_into_quad(Image.fromarray(padded), quad, size)
     preview = background.copy()
     preview.paste(warped, (0, 0), Image.fromarray((rug_alpha * 255).astype(np.uint8), mode="L"))
     return preview.convert("RGBA")
+
+
+def _pattern_pad(size: int) -> int:
+    """图案补边像素数,按切片边长的固定比例。"""
+    return max(8, int(round(size * _PATTERN_PAD_RATIO)))
 
 
 def _perspective_into_quad(
@@ -212,10 +219,10 @@ def _perspective_into_quad(
     """把整张图按透视变换铺到四边形里。
 
     Pillow 的 `Image.transform(..., PERSPECTIVE, coeffs)` 是"从目标反查源"的逆变换,
-    所以这里解的是 `quad → 整张图` 的单应矩阵。图四周有 `_PATTERN_PAD` 的补边,
+    所以这里解的是 `quad → 整张图` 的单应矩阵。图四周有 `_pattern_pad(size)` 的补边,
     整张图的有效区域从 (pad, pad) 开始。
     """
-    pad = _PATTERN_PAD
+    pad = _pattern_pad(size)
     source = [
         (float(pad), float(pad)),
         (float(pad + size), float(pad)),

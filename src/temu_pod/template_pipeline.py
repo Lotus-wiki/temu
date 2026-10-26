@@ -17,7 +17,15 @@ from typing import Callable
 
 from temu_pod.cn_client import CnClient
 from temu_pod.config import TEMPLATE_SLICE_SIZE
-from temu_pod.imaging import find_rug_quad, largest_component, load_rgb, white_mask
+from temu_pod.imaging import (
+    DEFAULT_WHITE_THRESHOLD,
+    auto_threshold,
+    fill_holes,
+    find_rug_quad,
+    largest_component,
+    load_rgb,
+    white_mask,
+)
 from temu_pod.psd import minimal_psd
 from temu_pod.slice_json import build_slice_json, fill_asset_ids
 from temu_pod.slices import SliceAsset, build_slice
@@ -60,9 +68,15 @@ def build_local_template(
 
     notify("识别地毯区域")
     rgb = load_rgb(scene_path)
-    mask = largest_component(
-        white_mask(rgb) if threshold is None else white_mask(rgb, threshold=threshold)
-    )
+    # 阈值:用户显式给的优先;否则按场景图自适应(真实地毯亮度常卡在默认阈值线上,
+    # 会把地毯边缘咬掉一块)。掩码先填洞(织物纹理造成的破洞)再做最大连通域。
+    if threshold is not None:
+        effective = threshold
+    else:
+        effective = auto_threshold(rgb)
+        if effective != DEFAULT_WHITE_THRESHOLD:
+            notify(f"自动阈值 {effective}(默认 {DEFAULT_WHITE_THRESHOLD} 会咬掉地毯边缘)")
+    mask = largest_component(fill_holes(white_mask(rgb, threshold=effective)))
     quad = find_rug_quad(mask)
 
     notify("合成切片资产")
