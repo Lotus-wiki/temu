@@ -24,7 +24,7 @@ import numpy as np
 from PIL import Image
 
 from temu_pod.config import TEMPLATE_SLICE_SIZE
-from temu_pod.imaging import ImageQualityError
+from temu_pod.imaging import ImageQualityError, expand_rug_mask
 
 # 没有图案时预览用的占位色:一眼能看出是占位而不是真实效果
 _PLACEHOLDER_RGB = (110, 140, 170)
@@ -55,35 +55,50 @@ def build_slice(
     quad: Sequence[tuple[int, int]],
     size: int = TEMPLATE_SLICE_SIZE,
     pattern: Image.Image | np.ndarray | None = None,
+    border_width: int | None = None,
 ) -> list[SliceAsset]:
-    """把一张场景图和它的地毯掩码/四角,合成平台切片要的全部资产。
+    """把一张场景图和它的毯面掩码/四角,合成平台切片要的全部资产。
 
     `quad` 用场景图原图像素坐标,这里统一缩放到 `size` 见方;返回顺序与真实样本的
     assets[] 一致(预览、背景、底层、蒙版、顶层)。
 
-    `mask` 要已经是**整块地毯的轮廓**(包括可能存在的滚边),`quad` 也要在这份
-    轮廓上求——蒙版、四角、切片 JSON 的 transform 必须是同一条边,否则图案会
-    偏出地毯。
+    `mask` 是**毯面**(纯白印刷区),`quad` 也在这份掩码上求。`border_width`
+    是毯面外面那一圈滚边的宽度:给了就以"毯面 + 滚边"当产品轮廓,图案铺到
+    毯面边缘,滚边按原图明暗还原到顶层——成品四周就有一圈真的包边。
 
-    图案**铺满整张地毯直到轮廓**,边缘是"地面 → 图案"的干净过渡——参考图
-    `data/scenes/demo.jpg` 里的真机效果就是这样:没有包边、没有贴边阴影、
-    没有烫印压痕。地毯边缘那圈暗是地面本身暗,不是地毯的阴影,所以这里不
-    额外加任何压暗。
+    三层的职责要分开:
+    - `layer_01_002` 白底用**产品轮廓**(毯面 + 滚边)——滚边那圈显示白色;
+    - `mask_01_01` 用**毯面**——图案铺到毯面边缘;
+    - `layer_01_003` 是滚边圈,颜色直接取场景图原始像素——照片里滚边的高光、
+      暗压、编织纹理都保留,比手画一条灰带真实得多。
+
+    边缘一律用抗锯齿的软 alpha:白阈值抠出来的边界带织物绒边的毛刺,放大成
+    切片后就是一排台阶。
     """
     source = _as_rgb_image(scene)
-    source_mask = _as_mask(mask, source.size)
+    face = _as_mask(mask, source.size)
+    border = border_width or 0
+    # 产品轮廓 = 毯面 + 滚边外侧暗部。滚边是圆的,靠外那半圈受光滚落、过不了
+    # 白阈值,得外扩进来;但只到滚边外沿,再往外是投在地上的阴影,不属于产品。
+    outline = expand_rug_mask(face, border) if border else face.copy()
+
     corners = _scaled_quad(quad, source.size, size)
     _reject_degenerate_quad(corners)
 
     background = source.resize((size, size), Image.LANCZOS).convert("RGBA")
-    rug_alpha = _resize_mask(source_mask, (size, size))
+    face_alpha = _resize_alpha(face, (size, size))
+    outline_alpha = _resize_alpha(outline, (size, size))
+    # 滚边圈 = 轮廓减去毯面。实测滚边就落在掩码**外面**那条带上(白阈值止于
+    # 毯面高光,滚边因为圆弧受光滚落、亮度过不了阈值),所以不往里收——往里
+    # 收会把真正的印刷区一起盖掉,成品图案比实物小一圈。
+    band_alpha = np.clip(outline_alpha - face_alpha, 0.0, 1.0)
 
-    base = _white_with_alpha(rug_alpha)
-    mask_image = _white_with_alpha(rug_alpha)
-    preview = _render_preview(background, rug_alpha, corners, pattern, size)
-    # 平台切片固定引用 5 张资产。我们做平印花地垫,顶层不叠任何压暗,
-    # 但槽位得占着,否则切片 JSON 的 assets[] 引用会断。
-    edge = _transparent(size)
+    base = _white_with_alpha(outline_alpha)
+    mask_image = _white_with_alpha(face_alpha)
+    preview = _render_preview(background, face_alpha, corners, pattern, size)
+    # 顶层把滚边按照片原样还原:颜色取自场景图,透明度只在滚边那一圈
+    edge = _band_overlay(background, band_alpha)
+    preview = Image.alpha_composite(preview, edge)
 
     return [
         SliceAsset("preview_01", "preview", preview),
@@ -112,12 +127,19 @@ def _as_mask(mask: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     return array.astype(bool)
 
 
-def _resize_mask(mask: np.ndarray, size: tuple[int, int]) -> np.ndarray:
-    """放大/缩小掩码用最近邻,保持硬边;抗锯齿会在地毯边缘造出半透明脏边。"""
-    image = Image.fromarray((mask.astype(np.uint8) * 255), mode="L")
+def _resize_alpha(mask: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """掩码缩放到切片尺寸,返回 0..1 的**软** alpha。
+
+    用双线性而不是最近邻:场景图通常是 1536 见方,缩到 800 时最近邻会丢掉
+    细节、把边界做成台阶;硬 0/255 贴图再放到地毯边缘,那排台阶就原样留在
+    成品上。软 alpha 让边界自然过渡一个像素,才是照片里地毯绒边的样子。
+    """
+    image = Image.fromarray(mask.astype(np.uint8) * 255, mode="L")
     if image.size != size:
-        image = image.resize(size, Image.NEAREST)
-    return np.asarray(image) > 127
+        image = image.resize(size, Image.LANCZOS)
+    alpha = np.asarray(image, dtype=np.float32) / 255.0
+    # LANCZOS 会有轻微过冲(负值和 >1),裁回合法区间
+    return np.clip(alpha, 0.0, 1.0)
 
 
 def _scaled_quad(
@@ -150,13 +172,20 @@ def _white_with_alpha(alpha: np.ndarray) -> Image.Image:
     height, width = alpha.shape
     array = np.zeros((height, width, 4), dtype=np.uint8)
     array[:, :, :3] = 255
-    array[:, :, 3] = np.where(alpha, 255, 0).astype(np.uint8)
+    array[:, :, 3] = (alpha * 255.0).round().astype(np.uint8)
     return Image.fromarray(array, mode="RGBA")
 
 
-def _transparent(size: int) -> Image.Image:
-    """全透明的占位层:平台切片固定要 5 张资产,这张就是"不叠任何东西"。"""
-    return Image.new("RGBA", (size, size), (0, 0, 0, 0))
+def _band_overlay(background: Image.Image, band: np.ndarray) -> Image.Image:
+    """把滚边那一圈按场景图原样抠成顶层,其余全透明。
+
+    滚边是产品自己的立体工艺,照片里已经有完整的光影;单独画一条灰带只会
+    得到假的硬边。直接取原图对应像素、透明度限定在滚边圈,平台按 normal 叠在
+    图案上就还原成一模一样的滚边。
+    """
+    array = np.asarray(background.convert("RGBA")).copy()
+    array[:, :, 3] = (band * 255.0).round().astype(np.uint8)
+    return Image.fromarray(array, mode="RGBA")
 
 
 def _render_preview(

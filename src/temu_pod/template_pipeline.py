@@ -26,6 +26,7 @@ from temu_pod.imaging import (
     largest_component,
     load_rgb,
     measure_border_width,
+    smooth_mask,
     white_mask,
 )
 from temu_pod.psd import minimal_psd
@@ -79,18 +80,21 @@ def build_local_template(
         if effective != DEFAULT_WHITE_THRESHOLD:
             notify(f"自动阈值 {effective}(默认 {DEFAULT_WHITE_THRESHOLD} 会咬掉地毯边缘)")
     mask = largest_component(fill_holes(white_mask(rgb, threshold=effective)))
-    # 纯白掩码止于滚边的高光,外侧暗槽过不了阈值、落在掩码外面。暗槽是地毯
-    # 自己的立体侧面,属于产品轮廓:不并进来,成品就比照片里的地毯小一圈。
-    # 必须在求四角**之前**扩,四角、蒙版、切片 JSON 的 transform 才是同一条轮廓。
+    # 白阈值抠出的边界带织物绒边的毛刺,先磨平再求四角/做切片,否则放大后是一排台阶
+    mask = smooth_mask(mask, radius=2)
+    # 纯白掩码止于滚边的受光面,滚边靠外那半圈和接触阴影都在掩码外面。
+    # 量出的 border 只到**滚边外沿**——再往外是投在地上的阴影,不能算产品。
     border = measure_border_width(rgb, mask)
     if border:
-        notify(f"检测到包边 {border}px,轮廓外扩含滚边,图案一直铺到轮廓")
-        mask = expand_rug_mask(mask, border)
-    quad = find_rug_quad(mask)
+        notify(f"检测到包边 {border}px:图案铺到滚边内侧,滚边按原样还原")
+    # 四角求在**产品轮廓**(毯面 + 滚边)上:图案铺满毯面时要保证四边形把毯面整个包住
+    quad = find_rug_quad(expand_rug_mask(mask, border) if border else mask)
 
     notify("合成切片资产")
     pattern = load_rgb(pattern_path) if pattern_path is not None else None
-    assets = build_slice(rgb, mask, quad, size=size, pattern=pattern)
+    assets = build_slice(
+        rgb, mask, quad, size=size, pattern=pattern, border_width=border or None
+    )
 
     # 四角要换算到切片坐标,切片 JSON 里的 transform 用的是切片像素
     height, width = rgb.shape[0], rgb.shape[1]

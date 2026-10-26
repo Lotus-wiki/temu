@@ -80,16 +80,64 @@ def test_base_layer_and_mask_carry_the_rug_alpha():
     assert mask.getpixel((400, 400))[:3] == (255, 255, 255)
 
 
-def test_top_layer_is_transparent_for_a_flat_printed_mat():
-    """平印花地垫的顶层必须是全透明。
-
-    参考图 `data/scenes/demo.jpg` 是深红印花地垫:图案一直铺到轮廓,边缘没有
-    压暗、没有滚边、没有阴影。顶层一旦有 alpha,平台上就会在毯边糊一圈脏边。
-    """
+def test_top_layer_is_transparent_without_piping():
+    """没有滚边的地毯,顶层必须全透明——多一层 alpha 就会在毯边糊一圈脏边。"""
     top = np.asarray(_assets()["layer_01_003"].image)
 
     assert top[:, :, 3].max() == 0
     assert set(np.unique(top[:, :, 3]).tolist()) == {0}
+
+
+def _piped_assets(border=14):
+    """带滚边的场景 + 掩码,按正式管线的顺序合成切片。"""
+    scene, mask, _ = _scene_with_border(border)
+    outline = expand_rug_mask(mask, border)
+    quad = find_rug_quad(outline)
+    pattern = Image.new("RGB", (300, 300), (255, 0, 0))
+    assets = build_slice(
+        scene, mask, quad, pattern=pattern, border_width=border
+    )
+    return {asset.field_name: asset for asset in assets}
+
+
+def test_piping_shows_as_a_white_band_outside_the_pattern():
+    """有滚边时:图案铺到毯面边缘,外面那一圈保留原图滚边的明暗。
+
+    这是用户要的"四周要有包边":毯面是印花的,滚边是本色(白)的一条立体边,
+    不是图案直接盖到地板。
+    """
+    assets = _piped_assets(border=14)
+    base = np.asarray(assets["layer_01_002"].image)[:, :, 3]
+    mask_alpha = np.asarray(assets["mask_01_01"].image)[:, :, 3]
+    preview = np.asarray(assets["preview_01"].image.convert("RGB"))
+
+    # 白底覆盖产品轮廓(含滚边),掩码只到毯面
+    assert base[400, 140] > 127
+    assert mask_alpha[400, 140] < 127
+    # 毯心是图案,滚边圈不是纯图案
+    assert tuple(int(v) for v in preview[400, 400]) == (255, 0, 0)
+    assert tuple(int(v) for v in preview[400, 140]) != (255, 0, 0)
+
+
+def test_piping_layer_restores_the_photo_pixels():
+    """顶层滚边直接取场景图原像素,而不是手画一条灰带。"""
+    assets = _piped_assets(border=14)
+    edge = np.asarray(assets["layer_01_003"].image)
+    background = np.asarray(assets["layer_01_001"].image)
+
+    assert edge[400, 140][3] > 127  # 滚边圈不透明
+    # 滚边圈的颜色必须和背景层逐像素一致:它就是原图抠出来的那一圈
+    assert np.array_equal(edge[400, 140][:3], background[400, 140][:3])
+    assert edge[400, 400][3] == 0  # 毯面不上叠
+
+
+def test_piping_does_not_change_the_preview_outside_the_rug():
+    """顶层只能在滚边圈内,地毯外的场景一个像素都不能动。"""
+    assets = _piped_assets(border=14)
+    preview = np.asarray(assets["preview_01"].image.convert("RGB"))
+
+    assert tuple(int(v) for v in preview[50, 400]) == (200, 190, 180)
+    assert tuple(int(v) for v in preview[400, 60]) == (200, 190, 180)
 
 
 def test_preview_warps_the_pattern_into_the_rug():

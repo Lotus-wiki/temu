@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 # 纯白判定的默认阈值:三个通道都要 >= 这个值。真实场景图常有轻微噪点,
 # 卡在 255 会把地毯抠成筛子,240 是留了余量的经验值。
@@ -214,16 +214,28 @@ def find_rug_quad(mask: np.ndarray) -> list[tuple[int, int]]:
 
 
 def expand_rug_mask(mask: np.ndarray, border_width: int) -> np.ndarray:
-    """把地毯轮廓向外扩一圈,把滚边外侧的暗槽并进来。
+    """把地毯轮廓向外扩一圈,扩到滚边外沿。
 
-    纯白阈值抠出的掩码止于滚边的受光高光:暗槽亮度只有几十,过不了阈值,
-    所以落在掩码外面。但暗槽是地毯自己的立体侧面,属于产品轮廓——不并进来,
-    成品会比照片里的地毯小一整圈,四周贴不齐。
+    纯白阈值的掩码止于滚边受光面;滚边靠外的那半圈受光滚落下来,亮度过不了
+    阈值,落在掩码外面。那半圈是产品自己的立体侧面,不并进来,成品会比照片里
+    的地毯小一圈。**注意只扩到滚边外沿**:再往外是地毯投在地面上的阴影,
+    不是产品,并进去成品就会像被刀切过。
     """
     if border_width <= 0:
         return mask.copy()
     # 背景像素到最近地毯像素的距离;离地毯不超过 border_width 的背景并入地毯
     return mask | (distance_to_background(~mask) <= border_width)
+
+
+def inset_rug_mask(mask: np.ndarray, border_width: int) -> np.ndarray:
+    """把地毯轮廓向内收一圈,收出毯面(滚边内侧那条线)。
+
+    图案只铺毯面,滚边留给白底和上面那层明暗——这正是贴花地垫的做法:印刷
+    区域四周留一圈本色包边。
+    """
+    if border_width <= 0:
+        return mask.copy()
+    return mask & (distance_to_background(mask) > border_width)
 
 
 def distance_to_background(mask: np.ndarray) -> np.ndarray:
@@ -274,16 +286,31 @@ def distance_to_background(mask: np.ndarray) -> np.ndarray:
     return np.where(mask, distance, 0.0)
 
 
+def smooth_mask(mask: np.ndarray, radius: int = 2) -> np.ndarray:
+    """磨掉掩码边界的锯齿和绒边毛刺,不改整体形状。
+
+    白阈值抠出的边界会贴着织物绒边的明暗抖动,单像素进进出出;放大成切片后
+    就是一排肉眼可见的台阶。用盒式模糊再按 0.5 重新二值化,等价于一次
+    "多数表决":半径 2 能抹掉 ±1~2px 的毛刺,又不会把圆角啃成直角。
+    """
+    mask = mask.astype(bool)
+    if mask.size == 0 or radius <= 0:
+        return mask.copy()
+    image = Image.fromarray(mask.astype(np.uint8) * 255, mode="L")
+    blurred = image.filter(ImageFilter.BoxBlur(radius))
+    return np.asarray(blurred) > 127
+
+
 def measure_border_width(rgb: np.ndarray, mask: np.ndarray) -> int:
     """量地毯包边(滚边)的宽度,单位是场景图原图像素;量不出来返回 0。
 
-    真实场景里的地毯是立体包边的:从毯外往里依次是「外侧暗槽(和地面之间的缝
-    影)→ 顶部亮高光(受光面)→ 内侧缓坡」。图案如果铺到最外沿,会把这一整条
-    工艺结构盖平,成品看着像一块印花布。
+    真实场景里的地毯是立体包边的:从毯面往里到外,依次是「亮的滚边受光面 →
+    紧贴地面的暗槽(接触阴影)→ 地板」。掩码止于纯白毯面,滚边和暗槽都在掩码
+    **外面**,所以要往毯外扫。
 
-    **关键**:暗槽亮度只有几十,过不了纯白阈值,所以它落在掩码**外面**。掩码的
-    边界其实就是滚边高光的内沿。因此要从掩码边界往**外**扫,先找到暗槽,再确认
-    往内紧跟着高光。返回"掩码边界 → 暗槽最外端"的像素数(即需要让出的宽度)。
+    返回的是**毯面边界到滚边外沿**(明暗跳变最剧烈处)的像素数。再往外是接触
+    阴影,那是地面上的投影,不属于产品——把它并进轮廓,成品就会像被刀切过,
+    滚边和投影一起消失。
 
     剖面起点用每一列/行**自己的**掩码边缘,不能用全局包围盒:地毯是圆角四边形,
     全局 top 那一行只在少数几列成立,其余列会全部落空。
@@ -335,16 +362,18 @@ def _scan_outside_groove(
     axis: int = 0,
     limit: int = 60,
 ) -> int:
-    """从掩码边界往外扫,量出"暗槽"有多宽;没找到暗槽就返回 0。
+    """从掩码边界往外扫,量出「掩码 → 滚边外沿」有多宽;量不出来返回 0。
 
-    `step` 指向毯外。暗槽的特征是亮度掉到毯面基准的 45% 以下(实测场景里
-    暗槽最深只有 57,而毯面是 243)。走到亮度重新回到基准附近(地板的亮度
-    通常也接近基准)就停,返回扫过的像素数。
+    滚边外沿就是明暗变化最剧烈的那一像素:滚边受光面(亮度接近毯面)在里,
+    接触阴影(亮度掉到毯面 45% 以下)在外。取**单步跳变最大**的位置,而不是
+    「亮度恢复处」——后者会把整条投影也算进产品轮廓。
+
+    一路都没暗下去(地毯直接贴地、没有暗槽)就返回 0。
     """
     height, width = luminance.shape
     dark_threshold = base * 0.45
 
-    saw_dark = False
+    values: list[float] = []
     for offset in range(1, limit + 1):
         if axis == 0:
             y, x = edge + step * offset, fixed
@@ -352,13 +381,20 @@ def _scan_outside_groove(
             y, x = fixed, edge + step * offset
         if not (0 <= y < height and 0 <= x < width):
             break
-        value = float(luminance[y, x])
-        if value < dark_threshold:
-            saw_dark = True
-        elif saw_dark:
-            # 暗槽结束,回到正常亮度
-            return offset
-    return 0
+        values.append(float(luminance[y, x]))
+
+    best_jump = 0.0
+    best_offset = 0
+    for index in range(1, len(values)):
+        drop = values[index - 1] - values[index]
+        # 必须真的暗下去:滚边受光面 → 接触阴影,而不是纹理上的小起伏。
+        # values[index] 在掩码外第 index+1 个像素,所以滚边最后一个像素是
+        # 第 index 个 —— 外扩量就是 index。
+        if drop > best_jump and values[index] < dark_threshold:
+            best_jump = drop
+            best_offset = index
+    return best_offset
+
 
 
 def _middle_samples(low: int, high: int, count: int = 9) -> list[int]:

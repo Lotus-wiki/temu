@@ -14,8 +14,10 @@ from temu_pod.imaging import (
     distance_to_background,
     expand_rug_mask,
     find_rug_quad,
+    inset_rug_mask,
     largest_component,
     measure_border_width,
+    smooth_mask,
     white_mask,
 )
 
@@ -206,39 +208,49 @@ def test_auto_threshold_keeps_default_when_no_white_found():
 
 
 def _scene_with_border(border=14, size=(800, 800), box=(150, 200, 650, 600)):
-    """造一张"白色地毯外面围了一圈暗槽"的场景,模拟真实地毯的立体包边。"""
+    """造一张"白色毯面外圈有一道亮滚边、滚边外是接触阴影"的场景。
+
+    结构照真实样品:毯面(纯白)→ 滚边(略暗的白,过不了阈值)→ 阴影(很暗)。
+    量包边只能量到滚边外沿,阴影不算产品。
+    """
     array = _scene(size=size, box=box)
     left, top, right, bottom = box
-    # 暗槽在掩码外侧:亮度远低于毯面,过不了纯白阈值
-    array[top - border:top, left:right] = (60, 60, 60)
-    array[bottom:bottom + border, left:right] = (60, 60, 60)
-    array[top:bottom, left - border:left] = (60, 60, 60)
-    array[top:bottom, right:right + border] = (60, 60, 60)
+    # 滚边:亮度 224 < 默认阈值 240,所以落在掩码外面
+    array[top - border:top, left:right] = (224, 224, 224)
+    array[bottom:bottom + border, left:right] = (224, 224, 224)
+    array[top:bottom, left - border:left] = (224, 224, 224)
+    array[top:bottom, right:right + border] = (224, 224, 224)
+    # 接触阴影在滚边外面,更暗
+    shadow = border * 2
+    array[top - shadow:top - border, left:right] = (50, 50, 50)
+    array[bottom + border:bottom + shadow, left:right] = (50, 50, 50)
+    array[top:bottom, left - shadow:left - border] = (50, 50, 50)
+    array[top:bottom, right + border:right + shadow] = (50, 50, 50)
     return array
 
 
-def test_measure_border_width_finds_the_outer_groove():
-    """包边的暗槽在掩码外面,要从掩码边界往外扫才能量到。"""
+def test_measure_border_width_finds_the_piping_not_the_shadow():
+    """包边宽度 = 毯面 → 滚边外沿;再往外的接触阴影不是产品,不能算进来。"""
     array = _scene_with_border(border=14)
     mask = largest_component(white_mask(array))
 
-    # 量出来的是"掩码边界 → 暗槽外端"的像素数,允许 ±1 的取整误差
     assert abs(measure_border_width(array, mask) - 14) <= 1
 
 
-def test_measure_border_width_returns_zero_without_a_groove():
-    """平铺在地板上、没有暗槽的地毯不该被误判出包边。"""
+def test_measure_border_width_returns_zero_without_piping():
+    """平铺在地板上、毯面直接贴地的地毯不该被误判出包边。"""
     array = _scene()
     mask = largest_component(white_mask(array))
 
     assert measure_border_width(array, mask) == 0
 
 
-def test_measure_border_width_ignores_a_groove_on_one_side_only():
-    """只有一条边有暗槽时,中位数仍要落在真实宽度上,不被缺数据的边带偏。"""
+def test_measure_border_width_ignores_a_missing_side():
+    """只有一条边有滚边时,中位数仍要落在真实宽度上,不被缺数据的边带偏。"""
     array = _scene()
     left, top, right, bottom = 150, 200, 650, 600
-    array[top - 12:top, left:right] = (60, 60, 60)
+    array[top - 12:top, left:right] = (224, 224, 224)
+    array[top - 24:top - 12, left:right] = (50, 50, 50)
     mask = largest_component(white_mask(array))
 
     assert abs(measure_border_width(array, mask) - 12) <= 1
@@ -271,6 +283,40 @@ def test_expand_rug_mask_with_zero_width_is_a_no_op():
 
     assert np.array_equal(expanded, mask)
     assert expanded is not mask  # 返回副本,调用方改它不会污染原掩码
+
+
+def test_inset_rug_mask_pulls_the_face_inside_the_piping():
+    """图案只铺毯面,所以毯面要往里让出滚边那一圈。"""
+    mask = np.zeros((800, 800), dtype=bool)
+    mask[200:600, 150:650] = True
+
+    inner = inset_rug_mask(mask, 14)
+
+    assert inner[400, 150 + 14]  # 让出 14px 后仍在毯面内
+    assert not inner[400, 150 + 12]  # 让出的那一圈被切掉
+    assert inner[400, 400]  # 毯心不受影响
+
+
+def test_inset_rug_mask_with_zero_width_is_a_no_op():
+    mask = np.zeros((800, 800), dtype=bool)
+    mask[200:600, 150:650] = True
+
+    assert np.array_equal(inset_rug_mask(mask, 0), mask)
+
+
+def test_smooth_mask_removes_edge_jitter_without_moving_the_edge():
+    """绒边的单像素毛刺要磨掉,但整体形状和边界位置不能变。"""
+    mask = np.zeros((200, 200), dtype=bool)
+    mask[50:150, 50:150] = True
+    # 每隔一个像素往外鼓 1px,模拟织物绒边
+    mask[50:150, 50] = False
+    mask[50:150:2, 49] = True
+
+    smoothed = smooth_mask(mask, radius=2)
+
+    assert not smoothed[100, 49]  # 毛刺没了
+    assert smoothed[100, 50:150].all()  # 毯面还在
+    assert not smoothed[100, 40]  # 没有整体外扩
 
 
 def test_distance_to_background_is_zero_on_and_outside_the_edge():
