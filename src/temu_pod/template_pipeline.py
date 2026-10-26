@@ -24,6 +24,7 @@ from temu_pod.imaging import (
     find_rug_quad,
     largest_component,
     load_rgb,
+    measure_border_width,
     white_mask,
 )
 from temu_pod.psd import minimal_psd
@@ -78,10 +79,15 @@ def build_local_template(
             notify(f"自动阈值 {effective}(默认 {DEFAULT_WHITE_THRESHOLD} 会咬掉地毯边缘)")
     mask = largest_component(fill_holes(white_mask(rgb, threshold=effective)))
     quad = find_rug_quad(mask)
+    border = measure_border_width(rgb, mask)
+    if border:
+        notify(f"检测到包边 {border}px,图案往里让出,保留立体滚边")
 
     notify("合成切片资产")
     pattern = load_rgb(pattern_path) if pattern_path is not None else None
-    assets = build_slice(rgb, mask, quad, size=size, pattern=pattern)
+    assets = build_slice(
+        rgb, mask, quad, size=size, pattern=pattern, border_width=border or None
+    )
 
     # 四角要换算到切片坐标,切片 JSON 里的 transform 用的是切片像素
     height, width = rgb.shape[0], rgb.shape[1]

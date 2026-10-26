@@ -210,6 +210,105 @@ def find_rug_quad(mask: np.ndarray) -> list[tuple[int, int]]:
     return _corner_points(xy)
 
 
+def measure_border_width(rgb: np.ndarray, mask: np.ndarray) -> int:
+    """量地毯包边(滚边)的宽度,单位是场景图原图像素;量不出来返回 0。
+
+    真实场景里的地毯是立体包边的:从毯外往里依次是「外侧暗槽(和地面之间的缝
+    影)→ 顶部亮高光(受光面)→ 内侧缓坡」。图案如果铺到最外沿,会把这一整条
+    工艺结构盖平,成品看着像一块印花布。
+
+    **关键**:暗槽亮度只有几十,过不了纯白阈值,所以它落在掩码**外面**。掩码的
+    边界其实就是滚边高光的内沿。因此要从掩码边界往**外**扫,先找到暗槽,再确认
+    往内紧跟着高光。返回"掩码边界 → 暗槽最外端"的像素数(即需要让出的宽度)。
+
+    剖面起点用每一列/行**自己的**掩码边缘,不能用全局包围盒:地毯是圆角四边形,
+    全局 top 那一行只在少数几列成立,其余列会全部落空。
+    """
+    height, width = mask.shape
+    ys, xs = np.nonzero(mask)
+    if len(ys) == 0:
+        return 0
+    top, bottom = int(ys.min()), int(ys.max())
+    left, right = int(xs.min()), int(xs.max())
+
+    luminance = rgb.astype(np.float32).mean(axis=2)
+    # 毯面基准亮度取掩码内部的 75 分位,避开织物纹理的暗点
+    base = float(np.percentile(luminance[mask], 75))
+    if base <= 0:
+        return 0
+
+    widths: list[int] = []
+
+    # 上下两条边:竖直剖面向毯外扫
+    for x in _middle_samples(left, right):
+        column = np.nonzero(mask[:, x])[0]
+        if len(column) == 0:
+            continue
+        widths.append(_scan_outside_groove(luminance, x, int(column[0]), -1, base))
+        widths.append(_scan_outside_groove(luminance, x, int(column[-1]), 1, base))
+
+    # 左右两条边:水平剖面向毯外扫
+    for y in _middle_samples(top, bottom):
+        row = np.nonzero(mask[y, :])[0]
+        if len(row) == 0:
+            continue
+        widths.append(_scan_outside_groove(luminance, y, int(row[0]), -1, base, axis=1))
+        widths.append(_scan_outside_groove(luminance, y, int(row[-1]), 1, base, axis=1))
+
+    found = [value for value in widths if value > 0]
+    if not found:
+        return 0
+    # 用中位数:个别剖面可能扫到阴影或反光,不能让它带偏整体
+    return int(round(float(np.median(found))))
+
+
+def _scan_outside_groove(
+    luminance: np.ndarray,
+    fixed: int,
+    edge: int,
+    step: int,
+    base: float,
+    axis: int = 0,
+    limit: int = 60,
+) -> int:
+    """从掩码边界往外扫,量出"暗槽"有多宽;没找到暗槽就返回 0。
+
+    `step` 指向毯外。暗槽的特征是亮度掉到毯面基准的 45% 以下(实测场景里
+    暗槽最深只有 57,而毯面是 243)。走到亮度重新回到基准附近(地板的亮度
+    通常也接近基准)就停,返回扫过的像素数。
+    """
+    height, width = luminance.shape
+    dark_threshold = base * 0.45
+
+    saw_dark = False
+    for offset in range(1, limit + 1):
+        if axis == 0:
+            y, x = edge + step * offset, fixed
+        else:
+            y, x = fixed, edge + step * offset
+        if not (0 <= y < height and 0 <= x < width):
+            break
+        value = float(luminance[y, x])
+        if value < dark_threshold:
+            saw_dark = True
+        elif saw_dark:
+            # 暗槽结束,回到正常亮度
+            return offset
+    return 0
+
+
+def _middle_samples(low: int, high: int, count: int = 9) -> list[int]:
+    """在一条边的中段均匀取点,避开圆角。"""
+    span = high - low
+    if span <= 0:
+        return []
+    lo = low + span // 4
+    hi = high - span // 4
+    if hi <= lo:
+        return [low + span // 2]
+    return [int(round(lo + (hi - lo) * i / (count - 1))) for i in range(count)]
+
+
 def _corner_points(xy: np.ndarray) -> list[tuple[int, int]]:
     """从地毯像素点里挑出四角,返回顺序固定 左上 → 右上 → 右下 → 左下。
 

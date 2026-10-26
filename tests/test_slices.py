@@ -156,3 +156,74 @@ def test_build_slice_rejects_a_degenerate_quad():
     scene, mask, _ = _scene()
     with pytest.raises(ImageQualityError, match="一条线"):
         build_slice(scene, mask, [(0, 0), (200, 200), (400, 400), (600, 600)])
+
+
+def _scene_with_border(border=14):
+    """场景 + 左侧和上方各一圈暗槽,模拟真实地毯的立体包边。"""
+    array = np.zeros((800, 800, 3), dtype=np.uint8)
+    array[:, :] = (200, 190, 180)
+    left, top, right, bottom = 150, 200, 650, 600
+    array[top - border:top, left:right] = (60, 60, 60)
+    array[bottom:bottom + border, left:right] = (60, 60, 60)
+    array[top:bottom, left - border:left] = (60, 60, 60)
+    array[top:bottom, right:right + border] = (60, 60, 60)
+    array[top:bottom, left:right] = (255, 255, 255)
+    image = Image.fromarray(array)
+    mask = largest_component(white_mask(array))
+    return image, mask, find_rug_quad(mask)
+
+
+def test_border_width_insets_the_pattern_but_not_the_rug_outline():
+    """有包边时:图案让出包边,底层/蒙版的地毯轮廓保持不变。"""
+    pattern = Image.new("RGB", (300, 300), (255, 0, 0))
+    scene, mask, quad = _scene_with_border()
+    assets = {
+        asset.field_name: asset
+        for asset in build_slice(scene, mask, quad, pattern=pattern, border_width=14)
+    }
+    base = np.asarray(assets["layer_01_002"].image)[:, :, 3]
+    mask_alpha = np.asarray(assets["mask_01_01"].image)[:, :, 3]
+    preview = np.asarray(assets["preview_01"].image.convert("RGB"))
+
+    # 地毯轮廓(有图案前的白底)仍从包边内侧开始
+    assert base[400, 160] == 255
+    # 图案蒙版往里让出 14px:160 距毯边(150)只有 10px,落在让出范围内
+    assert mask_alpha[400, 160] == 0
+    assert mask_alpha[400, 200] == 255
+    # 预览里包边位置保持背景(不是图案的红色)
+    assert tuple(preview[400, 160]) != (255, 0, 0)
+
+
+def test_border_width_discards_the_edge_shadow_layer():
+    """有包边时滚边自带立体感,阴影层必须全透明,否则图案边缘会被压脏。"""
+    scene, mask, quad = _scene_with_border()
+    assets = {
+        asset.field_name: asset
+        for asset in build_slice(scene, mask, quad, border_width=14)
+    }
+
+    alpha = np.asarray(assets["layer_01_003"].image)[:, :, 3]
+    assert alpha.max() == 0
+
+
+def test_border_width_keeps_the_five_asset_structure():
+    """不论有没有包边,资产清单都得是那 5 张,否则切片 JSON 引用会断。"""
+    scene, mask, quad = _scene_with_border()
+    with_border = {asset.field_name for asset in build_slice(scene, mask, quad, border_width=14)}
+    without = {asset.field_name for asset in build_slice(scene, mask, quad)}
+
+    assert with_border == without == {
+        "preview_01",
+        "layer_01_001",
+        "layer_01_002",
+        "mask_01_01",
+        "layer_01_003",
+    }
+
+
+def test_preview_keeps_the_rug_interior_exactly_on_the_pattern():
+    """羽化只能软化边界,毯面内部的图案必须是原样,不能被抹掉几个亮度。"""
+    pattern = Image.new("RGB", (300, 300), (255, 0, 0))
+    assets = {asset.field_name: asset for asset in build_slice(*_scene(), pattern=pattern)}
+
+    assert assets["preview_01"].image.getpixel((400, 400))[:3] == (255, 0, 0)

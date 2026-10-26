@@ -13,6 +13,7 @@ from temu_pod.imaging import (
     fill_holes,
     find_rug_quad,
     largest_component,
+    measure_border_width,
     white_mask,
 )
 
@@ -161,3 +162,50 @@ def test_auto_threshold_keeps_default_when_no_white_found():
     """默认阈值下连白色区域都没有:维持默认,让后续质量闸给出明确报错。"""
     array = _scene(rug=(150, 150, 150))
     assert auto_threshold(array) == DEFAULT_WHITE_THRESHOLD
+
+
+def _scene_with_border(border=14, size=(800, 800), box=(150, 200, 650, 600)):
+    """造一张"白色地毯外面围了一圈暗槽"的场景,模拟真实地毯的立体包边。"""
+    array = _scene(size=size, box=box)
+    left, top, right, bottom = box
+    # 暗槽在掩码外侧:亮度远低于毯面,过不了纯白阈值
+    array[top - border:top, left:right] = (60, 60, 60)
+    array[bottom:bottom + border, left:right] = (60, 60, 60)
+    array[top:bottom, left - border:left] = (60, 60, 60)
+    array[top:bottom, right:right + border] = (60, 60, 60)
+    return array
+
+
+def test_measure_border_width_finds_the_outer_groove():
+    """包边的暗槽在掩码外面,要从掩码边界往外扫才能量到。"""
+    array = _scene_with_border(border=14)
+    mask = largest_component(white_mask(array))
+
+    # 量出来的是"掩码边界 → 暗槽外端"的像素数,允许 ±1 的取整误差
+    assert abs(measure_border_width(array, mask) - 14) <= 1
+
+
+def test_measure_border_width_returns_zero_without_a_groove():
+    """平铺在地板上、没有暗槽的地毯不该被误判出包边。"""
+    array = _scene()
+    mask = largest_component(white_mask(array))
+
+    assert measure_border_width(array, mask) == 0
+
+
+def test_measure_border_width_ignores_a_groove_on_one_side_only():
+    """只有一条边有暗槽时,中位数仍要落在真实宽度上,不被缺数据的边带偏。"""
+    array = _scene()
+    left, top, right, bottom = 150, 200, 650, 600
+    array[top - 12:top, left:right] = (60, 60, 60)
+    mask = largest_component(white_mask(array))
+
+    assert abs(measure_border_width(array, mask) - 12) <= 1
+
+
+def test_measure_border_width_returns_zero_for_an_empty_mask():
+    """空掩码不该抛异常,返回 0 让上层走"没有包边"的路径。"""
+    array = _scene()
+    mask = np.zeros(array.shape[:2], dtype=bool)
+
+    assert measure_border_width(array, mask) == 0
