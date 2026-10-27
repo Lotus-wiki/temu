@@ -86,7 +86,7 @@ def build_local_template(
     # 量出的 border 只到**滚边外沿**——再往外是投在地上的阴影,不能算产品。
     border = measure_border_width(rgb, mask)
     if border:
-        notify(f"检测到包边 {border}px:图案铺到滚边内侧,滚边按原样还原")
+        notify(f"检测到包边 {border}px:图案铺满到滚边外沿,滚边保留原图明暗")
     # 四角求在**产品轮廓**(毯面 + 滚边)上:图案铺满毯面时要保证四边形把毯面整个包住
     quad = find_rug_quad(expand_rug_mask(mask, border) if border else mask)
 

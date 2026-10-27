@@ -100,35 +100,43 @@ def _piped_assets(border=14):
     return {asset.field_name: asset for asset in assets}
 
 
-def test_piping_shows_as_a_white_band_outside_the_pattern():
-    """有滚边时:图案铺到毯面边缘,外面那一圈保留原图滚边的明暗。
+def test_pattern_covers_the_piping_band():
+    """有滚边时图案铺满整张地毯(含滚边),不再在毯面边缘截断。
 
-    这是用户要的"四周要有包边":毯面是印花的,滚边是本色(白)的一条立体边,
-    不是图案直接盖到地板。
+    用户要的效果:图案一直印到地毯外沿,滚边的立体感靠顶层明暗保留,而不是
+    靠一圈没印花的白边。
     """
     assets = _piped_assets(border=14)
     base = np.asarray(assets["layer_01_002"].image)[:, :, 3]
     mask_alpha = np.asarray(assets["mask_01_01"].image)[:, :, 3]
     preview = np.asarray(assets["preview_01"].image.convert("RGB"))
 
-    # 白底覆盖产品轮廓(含滚边),掩码只到毯面
+    # 白底和蒙版都覆盖产品轮廓(含滚边),两者必须完全对齐
     assert base[400, 140] > 127
-    assert mask_alpha[400, 140] < 127
-    # 毯心是图案,滚边圈不是纯图案
+    assert np.array_equal(mask_alpha, base)
+    # 滚边位置上铺的仍是图案(红色),只是被滚边明暗压暗了
+    rim = tuple(int(v) for v in preview[400, 140])
+    assert rim[0] > 0 and rim[1] == 0 and rim[2] == 0
+    assert rim[0] < int(preview[400, 400][0])
     assert tuple(int(v) for v in preview[400, 400]) == (255, 0, 0)
-    assert tuple(int(v) for v in preview[400, 140]) != (255, 0, 0)
 
 
-def test_piping_layer_restores_the_photo_pixels():
-    """顶层滚边直接取场景图原像素,而不是手画一条灰带。"""
+def test_piping_layer_is_a_black_shading_overlay_not_photo_pixels():
+    """顶层是纯黑明暗层:滚边比毯面暗多少就压多少,不把图案盖掉。
+
+    照片像素会把图案整圈盖住,换任何图案滚边都是一条白边;纯黑 + alpha 在
+    normal 合成下等于逐像素乘法压暗,图案印上去照样在靠外那半圈暗下去。
+    """
     assets = _piped_assets(border=14)
     edge = np.asarray(assets["layer_01_003"].image)
-    background = np.asarray(assets["layer_01_001"].image)
+    preview = np.asarray(assets["preview_01"].image.convert("RGB"))
 
-    assert edge[400, 140][3] > 127  # 滚边圈不透明
-    # 滚边圈的颜色必须和背景层逐像素一致:它就是原图抠出来的那一圈
-    assert np.array_equal(edge[400, 140][:3], background[400, 140][:3])
+    assert edge[400, 140][3] > 127  # 滚边圈有明暗
+    assert tuple(int(v) for v in edge[400, 140][:3]) == (0, 0, 0)
     assert edge[400, 400][3] == 0  # 毯面不上叠
+    # 图案红通道 = 255 * (1 - alpha),说明它不是被盖住而是被压暗
+    alpha = edge[400, 140][3] / 255.0
+    assert abs(float(preview[400, 140][0]) - 255 * (1 - alpha)) <= 2
 
 
 def test_piping_does_not_change_the_preview_outside_the_rug():

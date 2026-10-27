@@ -10,8 +10,9 @@
 - `preview_01` 图案铺进地毯后的成品图,alpha 全 255。
 
 `layer_01_003` 是给"立体包边地毯"留的槽位。我们做的是**平印花地垫**
-(参考图 `data/scenes/demo.jpg`:图案一直铺到轮廓,边上没有任何压暗、没有
-滚边、没有阴影),所以这 5 张资产照传,但 `layer_01_003` 是全透明的。
+(参考图 `data/scenes/demo.jpg`:图案一直铺到轮廓),图案铺满整张地毯包括
+滚边;滚边的立体感由 `layer_01_003` 按场景图的明暗比值压暗还原。没有滚边的
+场景这张仍然全透明。
 """
 
 from __future__ import annotations
@@ -63,14 +64,15 @@ def build_slice(
     assets[] 一致(预览、背景、底层、蒙版、顶层)。
 
     `mask` 是**毯面**(纯白印刷区),`quad` 也在这份掩码上求。`border_width`
-    是毯面外面那一圈滚边的宽度:给了就以"毯面 + 滚边"当产品轮廓,图案铺到
-    毯面边缘,滚边按原图明暗还原到顶层——成品四周就有一圈真的包边。
+    是毯面外面那一圈滚边的宽度:给了就以"毯面 + 滚边"当产品轮廓,图案一直铺到
+    滚边外沿,再靠顶层把那圈滚边的明暗压上去。
 
     三层的职责要分开:
     - `layer_01_002` 白底用**产品轮廓**(毯面 + 滚边)——滚边那圈显示白色;
-    - `mask_01_01` 用**毯面**——图案铺到毯面边缘;
-    - `layer_01_003` 是滚边圈,颜色直接取场景图原始像素——照片里滚边的高光、
-      暗压、编织纹理都保留,比手画一条灰带真实得多。
+    - `mask_01_01` 也用**产品轮廓**——图案铺满整张地毯,包括滚边;
+    - `layer_01_003` 是滚边圈的**明暗**:场景图里滚边相对毯面暗了多少,就叠多少
+      黑色上去,平台按 normal 合成后等于一次逐像素乘法压暗。滚边是卷起来的,
+      图案印上去照样该在靠外那半圈暗下去。
 
     边缘一律用抗锯齿的软 alpha:白阈值抠出来的边界带织物绒边的毛刺,放大成
     切片后就是一排台阶。
@@ -94,10 +96,12 @@ def build_slice(
     band_alpha = np.clip(outline_alpha - face_alpha, 0.0, 1.0)
 
     base = _white_with_alpha(outline_alpha)
-    mask_image = _white_with_alpha(face_alpha)
-    preview = _render_preview(background, face_alpha, corners, pattern, size)
-    # 顶层把滚边按照片原样还原:颜色取自场景图,透明度只在滚边那一圈
-    edge = _band_overlay(background, band_alpha)
+    # 蒙版用轮廓而不是毯面:图案要一直铺到滚边外沿,毯面边缘不再截断
+    mask_image = _white_with_alpha(outline_alpha)
+    preview = _render_preview(background, outline_alpha, corners, pattern, size)
+    # 顶层只压滚边的**明暗**,不盖图案:滚边卷起来、靠外那半圈受光滚落,
+    # 这个亮度落差在照片里是现成的,换算成黑色叠层的 alpha 就是一次乘法压暗。
+    edge = _rim_shading(source, face, band_alpha, size)
     preview = Image.alpha_composite(preview, edge)
 
     return [
@@ -176,16 +180,41 @@ def _white_with_alpha(alpha: np.ndarray) -> Image.Image:
     return Image.fromarray(array, mode="RGBA")
 
 
-def _band_overlay(background: Image.Image, band: np.ndarray) -> Image.Image:
-    """把滚边那一圈按场景图原样抠成顶层,其余全透明。
+def _rim_shading(
+    source: Image.Image,
+    face: np.ndarray,
+    band: np.ndarray,
+    size: int,
+) -> Image.Image:
+    """滚边圈的明暗:按场景图里"滚边比毯面暗多少"叠一层黑色,其余全透明。
 
-    滚边是产品自己的立体工艺,照片里已经有完整的光影;单独画一条灰带只会
-    得到假的硬边。直接取原图对应像素、透明度限定在滚边圈,平台按 normal 叠在
-    图案上就还原成一模一样的滚边。
+    图案铺到滚边外沿以后,顶层不能再放照片像素——那会把图案整个盖掉,滚边又
+    变回一条白边。但滚边是卷起来的,靠外那半圈受光滚落、本来就该暗下去,这个
+    亮度落差照片里有现成的:取滚边像素相对毯面基准亮度的比值 `ratio`,用
+    `alpha = 1 - ratio` 的纯黑叠层表示。
+
+    normal 合成下 `结果 = 图案*(1-alpha) + 黑*alpha = 图案*ratio`,正好是一次
+    逐像素乘法压暗——跟图案本身是什么颜色无关,换成任何图案滚边都还是滚边。
+
+    比毯面还亮的像素(滚边内侧的高光)不处理:纯黑叠层提不亮,硬要提就得靠
+    白层,而白层会把深色图案洗灰,得不偿失。
     """
-    array = np.asarray(background.convert("RGBA")).copy()
-    array[:, :, 3] = (band * 255.0).round().astype(np.uint8)
-    return Image.fromarray(array, mode="RGBA")
+    array = np.asarray(source.convert("RGB"), dtype=np.float32)
+    luminance = array.mean(axis=2)
+    base = float(np.percentile(luminance[face], 75)) if face.any() else 0.0
+    if base <= 0.0:
+        return Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ratio = np.clip(luminance / base, 0.0, 1.0)
+    # 比值图跟着切片一起缩放:滚边在 1536 图上只有 6~7px,缩到 800 后只剩
+    # 三四个像素,双线性才能保住那条渐暗的过渡。
+    scaled = Image.fromarray(ratio, mode="F").resize((size, size), Image.BILINEAR)
+    ratio = np.clip(np.asarray(scaled, dtype=np.float32), 0.0, 1.0)
+
+    alpha = np.clip(band * (1.0 - ratio), 0.0, 1.0)
+    height, width = alpha.shape
+    overlay = np.zeros((height, width, 4), dtype=np.uint8)
+    overlay[:, :, 3] = (alpha * 255.0).round().astype(np.uint8)
+    return Image.fromarray(overlay, mode="RGBA")
 
 
 def _render_preview(
