@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 
 from temu_pod.config import TEMPLATE_SLICE_SIZE
-from temu_pod.imaging import ImageQualityError, expand_rug_mask
+from temu_pod.imaging import ImageQualityError, distance_to_background, expand_rug_mask
 
 # 没有图案时预览用的占位色:一眼能看出是占位而不是真实效果
 _PLACEHOLDER_RGB = (110, 140, 170)
@@ -34,6 +34,15 @@ _PLACEHOLDER_RGB = (110, 140, 170)
 # 补多少和四边形的透视强度有关——强透视下,四边形角上的像素反查到源图时
 # 会偏离图案边缘很远(实测约 10% 边长),补几个像素根本不够,毯面边上会留黑边。
 _PATTERN_PAD_RATIO = 0.1
+
+# 滚边受光脊的提亮上限。照片里滚边发亮是因为它是白绒面;印上图案以后,那条
+# 脊只该跟着图案自身的明暗,再叠白就直接是一条灰线,深色图案上尤其像印刷
+# 瑕疵(实测 0.25 的黑/藏青图案上能看出一条浅灰虚线)。0.08 只留一点点光泽。
+_HIGHLIGHT_CAP = 0.08
+
+# 明暗带往毯面里侧延伸的倍数。毯面内侧那道凹槽在 -- 9~-6px(实测剖面),
+# 只铺 1 倍 border(6px)够不到它,卷边的"陷下去"就看不出来。
+_RIM_INNER_FACTOR = 2.0
 
 
 @dataclass(frozen=True)
@@ -70,9 +79,9 @@ def build_slice(
     三层的职责要分开:
     - `layer_01_002` 白底用**产品轮廓**(毯面 + 滚边)——滚边那圈显示白色;
     - `mask_01_01` 也用**产品轮廓**——图案铺满整张地毯,包括滚边;
-    - `layer_01_003` 是滚边圈的**明暗**:场景图里滚边相对毯面暗了多少,就叠多少
-      黑色上去,平台按 normal 合成后等于一次逐像素乘法压暗。滚边是卷起来的,
-      图案印上去照样该在靠外那半圈暗下去。
+    - `layer_01_003` 是滚边那圈的**明暗**:逐像素取"这一圈比毯面暗/亮多少",
+      压暗叠黑、受光脊叠白,平台按 normal 合成后就是一次逐像素乘法。图案印到
+      滚边上,卷边的凹陷和受光脊照样在——包边效果和图案覆盖两件事同时成立。
 
     边缘一律用抗锯齿的软 alpha:白阈值抠出来的边界带织物绒边的毛刺,放大成
     切片后就是一排台阶。
@@ -88,12 +97,7 @@ def build_slice(
     _reject_degenerate_quad(corners)
 
     background = source.resize((size, size), Image.LANCZOS).convert("RGBA")
-    face_alpha = _resize_alpha(face, (size, size))
     outline_alpha = _resize_alpha(outline, (size, size))
-    # 滚边圈 = 轮廓减去毯面。实测滚边就落在掩码**外面**那条带上(白阈值止于
-    # 毯面高光,滚边因为圆弧受光滚落、亮度过不了阈值),所以不往里收——往里
-    # 收会把真正的印刷区一起盖掉,成品图案比实物小一圈。
-    band_alpha = np.clip(outline_alpha - face_alpha, 0.0, 1.0)
 
     base = _white_with_alpha(outline_alpha)
     # 蒙版用轮廓而不是毯面:图案要一直铺到滚边外沿,毯面边缘不再截断
@@ -101,7 +105,7 @@ def build_slice(
     preview = _render_preview(background, outline_alpha, corners, pattern, size)
     # 顶层只压滚边的**明暗**,不盖图案:滚边卷起来、靠外那半圈受光滚落,
     # 这个亮度落差在照片里是现成的,换算成黑色叠层的 alpha 就是一次乘法压暗。
-    edge = _rim_shading(source, face, band_alpha, size)
+    edge = _rim_shading(source, face, outline, border, size)
     preview = Image.alpha_composite(preview, edge)
 
     return [
@@ -183,37 +187,66 @@ def _white_with_alpha(alpha: np.ndarray) -> Image.Image:
 def _rim_shading(
     source: Image.Image,
     face: np.ndarray,
-    band: np.ndarray,
+    outline: np.ndarray,
+    border: int,
     size: int,
 ) -> Image.Image:
-    """滚边圈的明暗:按场景图里"滚边比毯面暗多少"叠一层黑色,其余全透明。
+    """滚边的明暗:按场景图里"这一圈比毯面暗多少"叠黑,其余全透明。
 
     图案铺到滚边外沿以后,顶层不能再放照片像素——那会把图案整个盖掉,滚边又
     变回一条白边。但滚边是卷起来的,靠外那半圈受光滚落、本来就该暗下去,这个
-    亮度落差照片里有现成的:取滚边像素相对毯面基准亮度的比值 `ratio`,用
+    亮度落差照片里有现成的:取像素相对毯面基准亮度的比值 `ratio`,用
     `alpha = 1 - ratio` 的纯黑叠层表示。
 
     normal 合成下 `结果 = 图案*(1-alpha) + 黑*alpha = 图案*ratio`,正好是一次
     逐像素乘法压暗——跟图案本身是什么颜色无关,换成任何图案滚边都还是滚边。
 
-    比毯面还亮的像素(滚边内侧的高光)不处理:纯黑叠层提不亮,硬要提就得靠
-    白层,而白层会把深色图案洗灰,得不偿失。
+    明暗带**不能只取毯面外面那窄窄一条**:白阈值止于受光脊,脊到接触阴影之间
+    只有几个像素,单画那一圈就是一条细黑线,看着像描边不像包边。真实的卷边是
+    「毯面内侧的凹槽 → 受光脊 → 卷下去的暗面」,所以带子从毯面往里量 `border`
+    起步,往外一直到轮廓外沿,整条剖面上的明暗都保留。
+
+    比毯面亮的像素(受光脊)用白色叠层提亮,叠层因此不是纯黑;提亮比压暗更
+    容易把深色图案洗灰,所以只提到 `_HIGHLIGHT_CAP`,不足以完全还原照片里的
+    那点高光——保住形状比保住绝对亮度重要。
     """
     array = np.asarray(source.convert("RGB"), dtype=np.float32)
     luminance = array.mean(axis=2)
     base = float(np.percentile(luminance[face], 75)) if face.any() else 0.0
-    if base <= 0.0:
+    if base <= 0.0 or border <= 0 or not outline.any():
         return Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    ratio = np.clip(luminance / base, 0.0, 1.0)
-    # 比值图跟着切片一起缩放:滚边在 1536 图上只有 6~7px,缩到 800 后只剩
-    # 三四个像素,双线性才能保住那条渐暗的过渡。
-    scaled = Image.fromarray(ratio, mode="F").resize((size, size), Image.BILINEAR)
-    ratio = np.clip(np.asarray(scaled, dtype=np.float32), 0.0, 1.0)
 
-    alpha = np.clip(band * (1.0 - ratio), 0.0, 1.0)
-    height, width = alpha.shape
-    overlay = np.zeros((height, width, 4), dtype=np.uint8)
-    overlay[:, :, 3] = (alpha * 255.0).round().astype(np.uint8)
+    # 用有符号距离描述"离毯面边界多远":毯内为负、毯外为正
+    signed = np.where(
+        face, -distance_to_background(face), distance_to_background(~face)
+    )
+    ratio = np.clip(luminance / base, 0.0, 2.0)
+
+    # 明暗带:毯内 `_RIM_INNER_FACTOR * border` 深处渐隐到 0,毯面边界处为 1,
+    # 往外到轮廓外沿为止。最后再压一遍轮廓,量包边时多量一两个像素也不会把
+    # 明暗糊到地板上。
+    inner = float(_RIM_INNER_FACTOR) * float(border)
+    inner_fade = np.clip((inner + signed) / inner, 0.0, 1.0)
+    band = np.where(face, inner_fade, (signed <= float(border)).astype(np.float64))
+    band = np.where(outline, band, 0.0)
+
+    delta = ratio - 1.0
+    shade = np.clip(delta * band, -1.0, _HIGHLIGHT_CAP)
+
+    scaled = Image.fromarray(shade.astype(np.float32), mode="F").resize(
+        (size, size), Image.BILINEAR
+    )
+    shade = np.clip(np.asarray(scaled, dtype=np.float32), -1.0, _HIGHLIGHT_CAP)
+
+    # 明暗的覆盖度必须和 `mask_01_01` 逐像素对齐,否则毯边那一像素宽的过渡上
+    # 会有几颗像素的明暗压到毯外的地板上(双线性缩放与 LANCZOS 掩版不重合)。
+    # 用同一个 `_resize_alpha` 求覆盖度再相乘,明暗就绝不会超出图案裁剪范围。
+    shade = shade * _resize_alpha(outline, (size, size))
+
+    overlay = np.zeros((size, size, 4), dtype=np.uint8)
+    # 提亮用白、压暗用黑,和 normal 合成下的乘法一致
+    overlay[:, :, :3] = np.where(shade[..., None] > 0, 255, 0)
+    overlay[:, :, 3] = (np.abs(shade) * 255.0).round().astype(np.uint8)
     return Image.fromarray(overlay, mode="RGBA")
 
 

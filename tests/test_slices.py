@@ -139,6 +139,78 @@ def test_piping_layer_is_a_black_shading_overlay_not_photo_pixels():
     assert abs(float(preview[400, 140][0]) - 255 * (1 - alpha)) <= 2
 
 
+def test_shading_sits_inside_the_pattern_clip():
+    """明暗层一个像素都不能越出 `mask_01_01`,否则会在毯边压出一道黑描边。
+
+    图案裁剪和明暗层用的是同一份轮廓、同一个缩放函数;两者错开一像素,毯边
+    外那一圈地板上就会出现半透明的黑边,放大看像描边不像包边。
+    """
+    assets = _piped_assets(border=14)
+    edge = np.asarray(assets["layer_01_003"].image)[:, :, 3]
+    clip = np.asarray(assets["mask_01_01"].image)[:, :, 3] > 0
+
+    assert not np.any((edge > 0) & ~clip), "明暗层越出了图案裁剪范围"
+
+
+def test_shading_reaches_inside_the_face_for_the_rolled_edge():
+    """卷边的暗部有一半落在毯面内侧,明暗带必须往里铺,不能只画外面那条。
+
+    真实地毯的剖面是「毯面 → 内侧凹槽 → 受光脊 → 卷下去的暗面」。只画掩码
+    外面那一窄条,成品上就是一条细线,看着像描边,不像压出来的包边。
+    """
+    scene, mask, _ = _scene_with_border(14)
+    array = np.asarray(scene).copy()
+    # 毯面里侧一圈比毯心暗一点点(仍在白阈值之上,不改变掩码形状)
+    array[200:210, 150:650] = (243, 243, 243)
+    array[590:600, 150:650] = (243, 243, 243)
+    array[200:600, 150:160] = (243, 243, 243)
+    array[200:600, 640:650] = (243, 243, 243)
+    scene = Image.fromarray(array)
+    outline = expand_rug_mask(mask, 14)
+    assets = {
+        asset.field_name: asset
+        for asset in build_slice(scene, mask, find_rug_quad(outline), border_width=14)
+    }
+    edge = np.asarray(assets["layer_01_003"].image)[:, :, 3]
+
+    # 毯面内侧 5px 处在凹槽上,要有明暗;毯心必须干净
+    assert edge[205, 400] > 0
+    assert edge[400, 155] > 0
+    assert edge[400, 400] == 0
+
+
+def test_bright_rim_highlight_is_capped():
+    """滚边比毯面亮时叠白色提亮,但必须封顶,否则深色图案边上会褪成灰。
+
+    照片里滚边发亮是因为它是白绒面;一旦印上图案,那条脊只该跟着图案自身的
+    明暗。不提亮则丢了卷边的立体感,提太多则深色图案在边上被洗白。
+    """
+    array = np.full((800, 800, 3), 180, dtype=np.uint8)
+    array[200:600, 150:650] = (232, 232, 232)  # 毯面
+    # 左边/上边/下边的滚边比毯面亮,右边的滚边比毯面暗
+    array[186:200, 150:650] = (255, 255, 255)
+    array[600:614, 150:650] = (255, 255, 255)
+    array[200:600, 136:150] = (255, 255, 255)
+    array[200:600, 650:664] = (200, 200, 200)
+    scene = Image.fromarray(array)
+    # 毯面亮度 232 低于默认白阈值,这里直接给掩码,不走抠图
+    mask = np.zeros((800, 800), dtype=bool)
+    mask[200:600, 150:650] = True
+    outline = expand_rug_mask(mask, 14)
+    assets = {
+        asset.field_name: asset
+        for asset in build_slice(scene, mask, find_rug_quad(outline), border_width=14)
+    }
+    edge = np.asarray(assets["layer_01_003"].image)
+
+    assert edge[400, 140][3] > 0
+    # 提亮层是白色,但 alpha 不超过 _HIGHLIGHT_CAP
+    assert tuple(int(v) for v in edge[400, 140][:3]) == (255, 255, 255)
+    assert edge[400, 140][3] <= round(0.08 * 255)
+    # 压暗的那一侧仍是纯黑
+    assert tuple(int(v) for v in edge[400, 660][:3]) == (0, 0, 0)
+
+
 def test_piping_does_not_change_the_preview_outside_the_rug():
     """顶层只能在滚边圈内,地毯外的场景一个像素都不能动。"""
     assets = _piped_assets(border=14)
