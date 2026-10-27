@@ -6,6 +6,12 @@
 - `type:"image"` 的 `field` 指向 `assets[]` 里 kind=layer 的 fieldName;
 - `type:"replace"` 的 `transform` 是 8 个数,角序 左上/右上/右下/左下,像素坐标;
 - `assets[]` 里 fileId/objectKey 要等上传完才有,组装时留空由建模板步骤回填。
+
+`sourceWidth/sourceHeight` 不是可选装饰。实测(套图测试接口):replace 层没有这
+两个字段时,渲染器**不读 `transform`**,而是把图案整张拉到 800×800 画布再按
+`mask_01_01` 裁剪;补上以后才按四角透视摆放图案。两个值本身不改变几何(1920×1280
+和 1000×1000 声明的输出低通后差 0.3,可视为同一张图),只影响采样分辨率,所以
+这里填图案实际像素尺寸。
 """
 
 from __future__ import annotations
@@ -32,11 +38,17 @@ def build_slice_json(
     *,
     index: int = 1,
     name: str = "组1",
+    pattern_size: tuple[int, int] | None = None,
 ) -> dict:
     """产出一份与真实样本结构一致的切片 JSON。
 
     `quad` 用切片坐标系(即 `size×size` 画布上的像素坐标)。`assets[]` 里的
     fileId/objectKey 先留空,上传完成后由 `fill_asset_ids` 回填。
+
+    `pattern_size` 是图案的原始像素尺寸,写进 replace 层的
+    `sourceWidth/sourceHeight`。**这两个字段决定了平台走不走四角透视**:缺了它们
+    平台会把图案铺满整张画布,`transform` 被忽略。不知道尺寸时退化成画布边长,
+    几何不变、只是采样精度差一点。
     """
     if len(quad) != 4:
         raise ValueError("切片四角必须是 4 个点")
@@ -52,6 +64,7 @@ def build_slice_json(
         raise ValueError("切片至少要有背景层和底层")
 
     transform = [int(round(value)) for point in quad for value in point]
+    source_width, source_height = pattern_size or (size, size)
     replace_layer = {
         "type": "replace",
         "name": f"换图{index}-1",
@@ -62,7 +75,10 @@ def build_slice_json(
         "blendMode": DEFAULT_BLEND_MODE,
         "opacity": DEFAULT_OPACITY,
         "fillOpacity": DEFAULT_OPACITY,
+        "sourceWidth": int(source_width),
+        "sourceHeight": int(source_height),
         "transform": transform,
+        "sourceTransform": transform,
         "clipping": True,
     }
 

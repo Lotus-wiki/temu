@@ -201,3 +201,29 @@ def test_template_preview_is_the_cover_and_slice_preview_is_the_render(tmp_path)
     assert create["body"]["previewFileId"] == by_name["mockup_template_cover.png"]
     assert slice_entry["previewFileId"] == preview_asset["fileId"]
     assert create["body"]["previewFileId"] != slice_entry["previewFileId"]
+
+
+def test_slice_json_declares_the_real_pattern_size(tmp_path):
+    """图案尺寸要落到 replace 层的 `sourceWidth/sourceHeight`。
+
+    平台缺这两个字段时**不读 transform**,改成把图案整张铺满画布再按蒙版裁
+    (套图测试实测:毯面内平均色差 44.5 → 8.5)。填真实像素尺寸还会让平台按
+    原分辨率重采样,所以不能一律写 800×800。
+    """
+    # 深色墙面 + 中间一块白地毯,否则质量闸会说"没抠出轮廓"
+    array = np.full((600, 900, 3), 120, dtype=np.uint8)
+    array[200:400, 250:650] = 255
+    scene_path = tmp_path / "scene.png"
+    Image.fromarray(array).save(scene_path)
+    pattern_path = tmp_path / "pattern.png"
+    Image.new("RGB", (1920, 1280), (200, 180, 150)).save(pattern_path)
+
+    built = build_local_template(
+        scene_path, pattern_path, "s1", tmp_path / "out", threshold=240
+    )
+    replace = next(layer for layer in built.slice_json["layers"] if layer["type"] == "replace")
+
+    assert (replace["sourceWidth"], replace["sourceHeight"]) == (1920, 1280)
+    assert len(replace["transform"]) == 8
+    # 明暗层仍然是最后一层:replace 必须在它下面,否则图案把滚边明暗盖掉
+    assert built.slice_json["layers"][-1]["field"] == "layer_01_003"

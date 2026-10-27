@@ -100,6 +100,38 @@ def test_replace_layer_uses_the_same_required_keys_as_the_sample():
     assert required <= set(built)
 
 
+def test_replace_layer_declares_the_pattern_source_size():
+    """`sourceWidth/sourceHeight` 决定平台走不走四角透视,不能省。
+
+    实测(套图测试):replace 层缺这两个字段时,渲染器忽略 `transform`,改成把图案
+    整张拉到画布尺寸再按蒙版裁;补上以后才按 transform 的四角摆放。两个数值本身不
+    影响几何(1920×1280 与 1000×1000 声明的输出低通后只差 0.3),所以这里要求
+    填图案的真实像素尺寸。
+    """
+    replace = next(
+        layer
+        for layer in build_slice_json(
+            _assets(),
+            [(5, 429), (833, 429), (833, 772), (5, 772)],
+            800,
+            pattern_size=(1920, 1280),
+        )["layers"]
+        if layer["type"] == "replace"
+    )
+
+    assert (replace["sourceWidth"], replace["sourceHeight"]) == (1920, 1280)
+    # 两个字段都必须"存在",写成 null 平台照样退化成铺满画布(实测)
+    assert replace["sourceWidth"] is not None
+    assert replace["sourceHeight"] is not None
+
+
+def test_replace_layer_source_size_falls_back_to_the_canvas():
+    """不知道图案尺寸时也要给出合法数值:字段必须在,几何靠 transform,值只影响采样粒度。"""
+    replace = next(layer for layer in _built()["layers"] if layer["type"] == "replace")
+
+    assert (replace["sourceWidth"], replace["sourceHeight"]) == (800, 800)
+
+
 def test_slots_match_the_replace_layer():
     built = _built()
     replace = next(layer for layer in built["layers"] if layer["type"] == "replace")

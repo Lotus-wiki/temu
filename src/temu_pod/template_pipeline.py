@@ -101,7 +101,12 @@ def build_local_template(
     scale_x = size / float(width)
     scale_y = size / float(height)
     slice_quad = [(x * scale_x, y * scale_y) for x, y in quad]
-    slice_json = build_slice_json(assets, slice_quad, size, index=1, name=name)
+    # 图案原始尺寸要写进 replace 层:少了 sourceWidth/sourceHeight,平台会把图案
+    # 铺满整张画布而不是按四角摆放(套图测试实测)
+    pattern_size = (int(pattern.shape[1]), int(pattern.shape[0])) if pattern is not None else None
+    slice_json = build_slice_json(
+        assets, slice_quad, size, index=1, name=name, pattern_size=pattern_size
+    )
 
     notify("写出资产目录")
     output_dir.mkdir(parents=True, exist_ok=True)
