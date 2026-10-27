@@ -139,23 +139,31 @@ def upload_template(
     """
     notify = progress or (lambda _message: None)
 
+    # 切片预览图必须走 MOCKUP_TEMPLATE_PREVIEW,其余切片资产走 MOCKUP_TEMPLATE_ASSET
+    # (前端 oh() 的取法)。五张全传成 ASSET 时平台报「切片预览图文件不存在或未上传
+    # 完成」——它按 sceneCode 去找预览图,找不到就整单拒掉。
     notify("上传切片资产")
-    uploaded = client.upload_files(
-        [
-            {
-                "name": asset.filename,
-                "content": _png_bytes(asset),
-                "content_type": "image/png",
-            }
-            for asset in built.assets
-        ],
-        scene_code=SCENE_ASSET,
-        biz_type=BIZ_TYPE,
-    )
-    by_field = {
-        asset.field_name: (result["fileId"], result["objectKey"])
-        for asset, result in zip(built.assets, uploaded)
-    }
+    by_field: dict[str, tuple[int, str]] = {}
+    for scene_code, assets in (
+        (SCENE_PREVIEW, [a for a in built.assets if a.kind == "preview"]),
+        (SCENE_ASSET, [a for a in built.assets if a.kind != "preview"]),
+    ):
+        if not assets:
+            continue
+        results = client.upload_files(
+            [
+                {
+                    "name": asset.filename,
+                    "content": _png_bytes(asset),
+                    "content_type": "image/png",
+                }
+                for asset in assets
+            ],
+            scene_code=scene_code,
+            biz_type=BIZ_TYPE,
+        )
+        for asset, result in zip(assets, results):
+            by_field[asset.field_name] = (result["fileId"], result["objectKey"])
     fill_asset_ids(built.slice_json, by_field)
 
     notify("上传切片 JSON")
