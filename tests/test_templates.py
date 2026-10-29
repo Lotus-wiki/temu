@@ -10,6 +10,7 @@ import pytest
 from temu_pod.cn_client import AuthRequired, CnClient
 from temu_pod.models import Tokens
 from temu_pod.template_build import (
+    TemplatePart,
     TemplatePlan,
     build_template_payload,
     create_template,
@@ -33,9 +34,25 @@ def _slice_json(index=1, name="组1") -> dict:
     }
 
 
-def _plan(**overrides) -> TemplatePlan:
+def _slice(**overrides) -> dict:
+    base = {
+        "sliceIndex": 1,
+        "sliceName": "组1",
+        "sliceWidth": 800,
+        "sliceHeight": 800,
+        "needMockup": True,
+        "sliceParseJsonFileId": 21,
+        "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/c.json",
+        "previewFileId": 22,
+        "previewObjectKey": "v2/mockup/template-preview/d.png",
+        "sliceParseJson": _slice_json(),
+    }
+    base.update(overrides)
+    return base
+
+
+def _part(**overrides) -> TemplatePart:
     base = dict(
-        name="测试模板",
         usage_type="CAROUSEL",
         psd_filename="template.psd",
         psd_width=800,
@@ -44,20 +61,18 @@ def _plan(**overrides) -> TemplatePlan:
         psd_object_key="v2/mockup/template-psd/a.psd",
         preview_file_id=12,
         preview_object_key="v2/mockup/template-preview/b.png",
-        slices=(
-            {
-                "sliceIndex": 1,
-                "sliceName": "组1",
-                "sliceWidth": 800,
-                "sliceHeight": 800,
-                "needMockup": True,
-                "sliceParseJsonFileId": 21,
-                "sliceParseJsonObjectKey": "v2/mockup/template-parse-json/c.json",
-                "previewFileId": 22,
-                "previewObjectKey": "v2/mockup/template-preview/d.png",
-                "sliceParseJson": _slice_json(),
-            },
-        ),
+        slices=(_slice(),),
+    )
+    base.update(overrides)
+    return TemplatePart(**base)
+
+
+def _plan(**overrides) -> TemplatePlan:
+    base = dict(
+        name="测试模板",
+        preview_file_id=12,
+        preview_object_key="v2/mockup/template-preview/b.png",
+        parts=(_part(),),
     )
     base.update(overrides)
     return TemplatePlan(**base)
@@ -107,13 +122,13 @@ def test_payload_matches_the_platform_contract():
 
 def test_carousel_slices_must_be_square_and_at_least_800():
     """前端对 CAROUSEL 硬性要求 1:1 且边长 ≥800;本地提前拦,别等平台拒。"""
-    bad = dict(_plan().slices[0], sliceWidth=1200, sliceHeight=800)
-
     with pytest.raises(ValueError, match="1:1"):
-        build_template_payload(_plan(slices=(bad,)))
+        build_template_payload(
+            _plan(parts=(_part(slices=(_slice(sliceWidth=1200, sliceHeight=800),)),))
+        )
     with pytest.raises(ValueError, match="800"):
         build_template_payload(
-            _plan(slices=(dict(_plan().slices[0], sliceWidth=600, sliceHeight=600),))
+            _plan(parts=(_part(slices=(_slice(sliceWidth=600, sliceHeight=600),)),))
         )
 
 
@@ -121,17 +136,62 @@ def test_sku_preview_slices_have_no_size_restriction():
     """SKU_PREVIEW 不受 1:1/800 约束(前端 Hd() 只校验 CAROUSEL)。"""
     payload = build_template_payload(
         _plan(
-            usage_type="SKU_PREVIEW",
-            slices=(dict(_plan().slices[0], sliceWidth=600, sliceHeight=400),),
+            parts=(
+                _part(
+                    usage_type="SKU_PREVIEW",
+                    slices=(_slice(sliceWidth=600, sliceHeight=400),),
+                ),
+            )
         )
     )
 
     assert payload["files"][0]["slices"][0]["sliceWidth"] == 600
 
 
+def test_payload_carries_both_carousel_and_sku_preview_parts():
+    """一个模板可以同时带轮播图与 SKU 预览图两份 PSD(前端 vm() 的 files 数组)。"""
+    payload = build_template_payload(
+        _plan(
+            parts=(
+                _part(),
+                _part(
+                    usage_type="SKU_PREVIEW",
+                    psd_filename="sku.psd",
+                    psd_width=750,
+                    psd_height=750,
+                    psd_file_id=31,
+                    psd_object_key="v2/mockup/template-psd/s.psd",
+                    preview_file_id=32,
+                    preview_object_key="v2/mockup/template-preview/s.png",
+                    slices=(_slice(sliceWidth=750, sliceHeight=750),),
+                ),
+            )
+        )
+    )
+
+    assert [item["usageType"] for item in payload["files"]] == ["CAROUSEL", "SKU_PREVIEW"]
+    assert [item["originalFileName"] for item in payload["files"]] == [
+        "template.psd",
+        "sku.psd",
+    ]
+    # 部件预览图与模板封面各归各位,不能串
+    assert payload["previewFileId"] == 12
+    assert payload["files"][1]["previewFileId"] == 32
+
+
+def test_payload_rejects_duplicate_usage_types():
+    with pytest.raises(ValueError, match="重复"):
+        build_template_payload(_plan(parts=(_part(), _part())))
+
+
+def test_payload_requires_at_least_one_part():
+    with pytest.raises(ValueError, match="部件"):
+        build_template_payload(_plan(parts=()))
+
+
 def test_payload_requires_at_least_one_slice():
     with pytest.raises(ValueError, match="切片"):
-        build_template_payload(_plan(slices=()))
+        build_template_payload(_plan(parts=(_part(slices=()),)))
 
 
 def test_payload_requires_a_name():

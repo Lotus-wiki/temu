@@ -32,7 +32,7 @@ from temu_pod.imaging import (
 from temu_pod.psd import minimal_psd
 from temu_pod.slice_json import build_slice_json, fill_asset_ids
 from temu_pod.slices import SliceAsset, build_slice
-from temu_pod.template_build import TemplatePlan, create_template
+from temu_pod.template_build import TemplatePart, TemplatePlan, create_template
 
 # 这几个 sceneCode 与平台前端完全一致,改动会让 upload-tokens 校验失败
 SCENE_PSD = "MOCKUP_TEMPLATE_PSD"
@@ -212,27 +212,33 @@ def upload_template(
     notify("创建模板")
     plan = TemplatePlan(
         name=name,
-        usage_type=usage_type,
-        psd_filename=_PSD_NAME,
-        psd_width=TEMPLATE_SLICE_SIZE,
-        psd_height=TEMPLATE_SLICE_SIZE,
-        psd_file_id=psd_upload["fileId"],
-        psd_object_key=psd_upload["objectKey"],
         preview_file_id=cover_upload["fileId"],
         preview_object_key=cover_upload["objectKey"],
-        slices=(
-            {
-                "sliceIndex": built.slice_json["index"],
-                "sliceName": built.slice_json["name"],
-                "sliceWidth": built.slice_json["width"],
-                "sliceHeight": built.slice_json["height"],
-                "needMockup": built.slice_json["needMockup"],
-                "sliceParseJsonFileId": json_upload["fileId"],
-                "sliceParseJsonObjectKey": json_upload["objectKey"],
-                "previewFileId": preview_id,
-                "previewObjectKey": by_field[preview_field][1],
-                "sliceParseJson": built.slice_json,
-            },
+        parts=(
+            TemplatePart(
+                usage_type=usage_type,
+                psd_filename=_PSD_NAME,
+                psd_width=TEMPLATE_SLICE_SIZE,
+                psd_height=TEMPLATE_SLICE_SIZE,
+                psd_file_id=psd_upload["fileId"],
+                psd_object_key=psd_upload["objectKey"],
+                preview_file_id=cover_upload["fileId"],
+                preview_object_key=cover_upload["objectKey"],
+                slices=(
+                    {
+                        "sliceIndex": built.slice_json["index"],
+                        "sliceName": built.slice_json["name"],
+                        "sliceWidth": built.slice_json["width"],
+                        "sliceHeight": built.slice_json["height"],
+                        "needMockup": built.slice_json["needMockup"],
+                        "sliceParseJsonFileId": json_upload["fileId"],
+                        "sliceParseJsonObjectKey": json_upload["objectKey"],
+                        "previewFileId": preview_id,
+                        "previewObjectKey": by_field[preview_field][1],
+                        "sliceParseJson": built.slice_json,
+                    },
+                ),
+            ),
         ),
     )
     return create_template(client, plan)

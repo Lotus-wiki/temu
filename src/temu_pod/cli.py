@@ -22,6 +22,13 @@ from temu_pod.reports import ReportStore
 from temu_pod.settings import SettingsStore
 from temu_pod.store import Store
 from temu_pod.tasks import PHASE_SUCCESS, derive_phase
+from temu_pod.template_fetch import (
+    default_download_dir,
+    download_template,
+    list_system_templates,
+    slugify,
+    upload_downloaded_template,
+)
 from temu_pod.template_pipeline import build_local_template, upload_template
 from temu_pod.web.runner import BatchRunner
 from temu_pod.web.server import ServerContext, create_server
@@ -378,6 +385,83 @@ def _cmd_template_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_template_fetch(args: argparse.Namespace) -> int:
+    """系统模板 → 本地;加 --upload 才真的在自己模板库里建一份。"""
+    client = _make_client()
+    try:
+        templates = list_system_templates(client)
+    finally:
+        client.close()
+
+    ids = [int(value) for value in args.template_id]
+    by_id = {int(item["templateId"]): item for item in templates}
+    missing = [template_id for template_id in ids if template_id not in by_id]
+    if missing:
+        print(f"平台上找不到这些模板: {missing}", file=sys.stderr)
+        return 1
+
+    target_root = Path(args.output) if args.output else default_download_dir()
+    downloaded = []
+    for template_id in ids:
+        item = by_id[template_id]
+        directory = target_root / slugify(template_id, str(item["templateName"]))
+        print(f"== {template_id} {item['templateName']} → {directory}", flush=True)
+        try:
+            result = download_template(
+                item,
+                directory,
+                progress=lambda message: print(f"  {message}", flush=True),
+            )
+        except CnError as exc:
+            print(f"下载失败: {exc}", file=sys.stderr)
+            return 1
+        downloaded.append(result)
+        print(
+            f"  完成: 轮播 {result.slice_count('CAROUSEL')} 片,"
+            f"SKU 预览 {result.slice_count('SKU_PREVIEW')} 片",
+            flush=True,
+        )
+
+    if not args.upload:
+        print(f"\n已下载到 {target_root}。这是 dry-run,没有往模板库写任何东西。")
+        print("确认预览图没问题后加 --upload 传到自己的模板库里。")
+        return 0
+
+    client = _make_client()
+    try:
+        for result in downloaded:
+            print(f"== 上传 {result.template_id} {result.name}", flush=True)
+            try:
+                created = upload_downloaded_template(
+                    client,
+                    result,
+                    progress=lambda message: print(f"  {message}", flush=True),
+                )
+            except CnError as exc:
+                # 建模板不是幂等操作,失败绝不自动重试;先核对平台上有没有建出来
+                print(f"创建失败: {exc}", file=sys.stderr)
+                print(
+                    "结果未知:请先用 templates 命令核对平台上是否已建出,不要直接重跑。",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"  返回: {created}", flush=True)
+    finally:
+        client.close()
+
+    # create 接口回的是 {};模板 ID 只能从列表里认领,这里直接核对一遍
+    client = _make_client()
+    try:
+        existing = client.list_custom_templates()
+    finally:
+        client.close()
+    names = {template.template_name for template in existing}
+    for result in downloaded:
+        state = "已在模板库" if result.name in names else "没在模板库,需人工核对"
+        print(f"核对 {result.template_id} {result.name}: {state}")
+    return 0
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     reports = ReportStore(db_path())
     # 上次进程被杀时可能留下 RUNNING 的批次;启动时标 FAILED,历史页才不会假装还在跑
@@ -544,6 +628,24 @@ def main(argv: list[str] | None = None) -> int:
         help="真的上传资产并创建模板(写操作;不加只做本地 dry-run)",
     )
     template_build.set_defaults(func=_cmd_template_build)
+
+    template_fetch = sub.add_parser(
+        "template-fetch",
+        help="下载系统套图模板到本地(默认只下载,加 --upload 才传进自己的模板库)",
+    )
+    template_fetch.add_argument(
+        "--template-id",
+        action="append",
+        required=True,
+        help="系统模板 ID,可重复传多个",
+    )
+    template_fetch.add_argument("--output", default=None, help="下载根目录(默认 data/templates/downloaded)")
+    template_fetch.add_argument(
+        "--upload",
+        action="store_true",
+        help="下载后上传并创建到自己模板库(写操作;不加只做本地下载)",
+    )
+    template_fetch.set_defaults(func=_cmd_template_fetch)
 
     serve = sub.add_parser("serve", help="启动本地网页(拖图、配置、历史)")
     serve.add_argument("--port", type=int, default=8765)
