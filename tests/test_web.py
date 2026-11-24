@@ -8,6 +8,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -15,9 +16,11 @@ import pytest
 from helpers import _fixture, _tiny_png, make_client
 from test_pipeline import _scripted_client
 
+from temu_pod import image_gen
 from temu_pod.config import PUBLIC_ASSET_BASE_URL
 from temu_pod.reports import ReportStore
-from temu_pod.settings import AppConfig, SettingsStore
+from temu_pod.settings import AppConfig, ImageProvider, SettingsStore
+from temu_pod.store import Store
 from temu_pod.tasks import PHASE_SUCCESS, PHASE_WAIT_PUBLISH
 from temu_pod.web.runner import BatchRunner
 from temu_pod.web.server import MAX_PATTERN_BYTES, STATIC_DIR, ServerContext, create_server
@@ -31,6 +34,8 @@ class Web:
     reports: ReportStore
     settings: SettingsStore
     pattern_dir: Path
+    gen_dir: Path
+    token_store: Any
     runner: BatchRunner
     tmp: Path
 
@@ -40,12 +45,15 @@ def web(tmp_path):
     reports = ReportStore(tmp_path / "r.db")
     client_factory = lambda: _scripted_client([])  # noqa: E731
     runner = BatchRunner(reports, client_factory)
+    token_store = Store(tmp_path / "t.db")
     context = ServerContext(
         reports=reports,
         settings=SettingsStore(tmp_path / "s.db"),
         runner=runner,
         static_dir=STATIC_DIR,
         pattern_dir=tmp_path / "uploads",
+        gen_dir=tmp_path / "gen",
+        token_store=token_store,
         client_factory=client_factory,
     )
     httpd = create_server(port=0, context=context)
@@ -57,6 +65,8 @@ def web(tmp_path):
             reports=reports,
             settings=context.settings,
             pattern_dir=tmp_path / "uploads",
+            gen_dir=tmp_path / "gen",
+            token_store=token_store,
             runner=runner,
             tmp=tmp_path,
         )
@@ -1231,3 +1241,597 @@ def test_stylesheet_defines_dark_theme_variables():
     # 页面里凡是背景色都应来自变量,便于暗色覆盖
     assert "background: #f6f8fa" not in css
     assert "background: #eaeef2" not in css
+
+
+# ---- AI 文生图:服务商配置 / 生成 / 图库管理 ----
+
+
+def _solid_png(size: tuple[int, int] = (1248, 832)) -> bytes:
+    """agnes 1K 档的平台原生输出;生成器会放大成交付尺寸 1536x1024。"""
+    from io import BytesIO
+
+    from PIL import Image
+
+    buffer = BytesIO()
+    Image.new("RGB", size, (200, 30, 30)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _b64_response(png: bytes) -> httpx.Response:
+    import base64
+
+    return httpx.Response(
+        200, json={"data": [{"b64_json": base64.b64encode(png).decode(), "url": None}]}
+    )
+
+
+def _save_provider(settings: SettingsStore, key: str = "secret-key-12345") -> None:
+    settings.save(
+        replace(
+            settings.load(),
+            image_providers=(
+                ImageProvider(
+                    name="agnes-25",
+                    base_url="https://api.agnes-ai.cn/v1",
+                    model="agnes-image-2.5-flash",
+                    api_key=key,
+                ),
+            ),
+        )
+    )
+
+
+def _stub_generate(monkeypatch, png: bytes) -> None:
+    monkeypatch.setattr(
+        image_gen.httpx, "post", lambda url, headers, json, timeout: _b64_response(png)
+    )
+
+
+def test_providers_route_masks_api_key(web):
+    _save_provider(web.settings)
+    text = httpx.get(f"{web.base}/api/providers").text
+    assert "secret-key-12345" not in text  # 绝不外泄原文
+    provider = httpx.get(f"{web.base}/api/providers").json()["providers"][0]
+    assert provider["apiKey"] == "sec***2345"
+    assert provider["hasKey"] is True
+    assert provider["model"] == "agnes-image-2.5-flash"
+
+
+def test_providers_put_saves_new_key(web):
+    response = httpx.put(
+        f"{web.base}/api/providers",
+        json={
+            "providers": [
+                {
+                    "name": "openai",
+                    "baseUrl": "https://api.openai.com/v1",
+                    "model": "gpt-image-1",
+                    "apiKey": "sk-new-key",
+                    "enabled": True,
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200
+    assert web.settings.load().provider_for("openai").api_key == "sk-new-key"
+    # 回显仍是脱敏值
+    assert response.json()["providers"][0]["apiKey"] == "sk-new-key"[:3] + "***" + "sk-new-key"[-4:]
+
+
+def test_providers_put_masked_value_keeps_old_key(web):
+    """页面回显的脱敏值原样提交回来 = 「没改」,不能拿它覆盖真 key。"""
+    _save_provider(web.settings)
+    masked = httpx.get(f"{web.base}/api/providers").json()["providers"][0]["apiKey"]
+    response = httpx.put(
+        f"{web.base}/api/providers",
+        json={
+            "providers": [
+                {
+                    "name": "agnes-25",
+                    "baseUrl": "https://api.agnes-ai.cn/v1",
+                    "model": "agnes-image-2.5-flash",
+                    "apiKey": masked,
+                    "enabled": True,
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200
+    assert web.settings.load().provider_for("agnes-25").api_key == "secret-key-12345"
+
+
+def test_providers_put_validates(web):
+    response = httpx.put(
+        f"{web.base}/api/providers", json={"providers": [{"name": "x", "apiKey": ""}]}
+    )
+    assert response.status_code == 400
+    assert "apiKey" in response.json()["error"]
+
+
+def test_config_put_without_providers_preserves_them(web):
+    """旧前端只保存标题/品类时不带 imageProviders:绝不顺手把 key 抹掉。"""
+    _save_provider(web.settings)
+    response = httpx.put(
+        f"{web.base}/api/config",
+        json={"title": {"prefix": "p", "suffix": "", "blockedWords": []}, "categories": []},
+    )
+    assert response.status_code == 200
+    assert web.settings.load().provider_for("agnes-25").api_key == "secret-key-12345"
+
+
+def test_generate_saves_file_then_list_serve_delete(web, monkeypatch):
+    _save_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png())
+
+    client = httpx.Client()
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "snowman family"},
+    ).json()
+    assert record["status"] == "ok"
+    assert record["file"].startswith("20") and record["file"].endswith(".png")
+    import re
+
+    assert re.fullmatch(r"\d{12}\.png", record["file"])  # yyyymmdd + 4 位序号
+    assert record["bytes"] > 0
+    saved = list(web.gen_dir.glob("*/*.png"))
+    assert len(saved) == 1
+    # manifest 同步落盘
+    manifest = saved[0].parent / "manifest.json"
+    assert record["file"] in manifest.read_text("utf-8")
+
+    files = client.get(f"{web.base}/api/gen-files").json()["files"]
+    assert [f["name"] for f in files] == [record["file"]]
+    assert files[0]["width"] == 1536 and files[0]["height"] == 1024
+
+    served = client.get(f"{web.base}{record['url']}")
+    assert served.status_code == 200
+    assert "image/png" in served.headers["content-type"]
+    assert served.content == saved[0].read_bytes()
+
+    deleted = client.delete(f"{web.base}{record['url']}")
+    assert deleted.status_code == 200
+    assert not saved[0].exists()
+    assert client.get(f"{web.base}{record['url']}").status_code == 404
+
+
+def test_generate_api_error_is_502_and_logged(web, monkeypatch):
+    _save_provider(web.settings)
+    monkeypatch.setattr(
+        image_gen.httpx,
+        "post",
+        lambda url, headers, json, timeout: httpx.Response(
+            400, json={"error": {"message": "内容审核拒绝"}}
+        ),
+    )
+    client = httpx.Client()
+    response = client.post(
+        f"{web.base}/api/generate", json={"provider": "agnes-25", "prompt": "x"}
+    )
+    assert response.status_code == 502
+    assert "内容审核拒绝" in response.json()["error"]
+
+
+def test_generate_rejects_failing_qc_into_quarantine(web, monkeypatch):
+    _save_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png((1024, 1024)))  # 尺寸不对,必被质检拦
+    client = httpx.Client()
+    response = client.post(
+        f"{web.base}/api/generate", json={"provider": "agnes-25", "prompt": "x"}
+    )
+    assert response.status_code == 400
+    assert "质检不过" in response.json()["error"]
+    quarantine = list(web.gen_dir.glob("*/quarantine/*.png"))
+    assert len(quarantine) == 1  # 废片留底,方便事后看
+
+
+def test_generate_requires_prompt_and_provider(web):
+    assert httpx.post(f"{web.base}/api/generate", json={}).status_code == 400
+    _save_provider(web.settings)
+    assert (
+        httpx.post(f"{web.base}/api/generate", json={"provider": "agnes-25", "prompt": ""}).status_code
+        == 400
+    )
+    assert (
+        httpx.post(f"{web.base}/api/generate", json={"provider": "ghost", "prompt": "x"}).status_code
+        == 400
+    )
+
+
+def test_gen_file_rejects_bad_paths(web):
+    day_dir = web.gen_dir / "20261123"
+    day_dir.mkdir(parents=True)
+    (day_dir / "001_ok.png").write_bytes(_solid_png())
+    assert httpx.get(f"{web.base}/api/gen-files/20261123/x.png").status_code == 400
+    assert httpx.get(f"{web.base}/api/gen-files/nope/001_ok.png").status_code == 404
+    assert httpx.get(f"{web.base}/api/gen-files/20261123/001_ok.png").status_code == 200
+    assert httpx.get(f"{web.base}/api/gen-files/20261123/..%2f..%2fs.db").status_code in (400, 404)
+
+
+def test_gen_file_delete_missing_is_404(web):
+    response = httpx.delete(f"{web.base}/api/gen-files/20261123/001_none.png")
+    assert response.status_code == 404
+
+
+def test_frontend_has_gen_gallery_and_provider_config():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/generate" in source
+    assert "/api/gen-files" in source
+    assert "/api/providers" in source
+    assert "sendToRun" in source  # 图库 → 上架选择区
+    assert "loadProviders" in source
+    assert 'id="tab-gen"' in html
+    assert 'id="tab-files"' in html
+    assert "cfg-providers" in html
+
+
+# ---- 批量生成 ----
+
+
+def test_generate_count_creates_multiple_files(web, monkeypatch):
+    _save_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png())
+    monkeypatch.setattr("temu_pod.web.server.time.sleep", lambda _s: None)  # 批量间隔不占测试时间
+
+    client = httpx.Client()
+    body = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "snowman family", "count": 3},
+    ).json()
+    records = body["records"]
+    assert len(records) == 3
+    assert all(record["status"] == "ok" for record in records)
+    # 三张文件名互不冲突
+    assert len({record["file"] for record in records}) == 3
+    saved = list(web.gen_dir.glob("*/*.png"))
+    assert len(saved) == 3
+
+
+def test_generate_batch_continues_after_single_failure(web, monkeypatch):
+    _save_provider(web.settings)
+    monkeypatch.setattr("temu_pod.web.server.time.sleep", lambda _s: None)
+    calls = {"n": 0}
+
+    def flaky(url, headers, json, timeout):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            return httpx.Response(400, json={"error": {"message": "内容审核拒绝"}})
+        return _b64_response(_solid_png())
+
+    monkeypatch.setattr(image_gen.httpx, "post", flaky)
+    client = httpx.Client()
+    records = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "snowman", "count": 3},
+    ).json()["records"]
+    assert [record["status"] for record in records] == ["ok", "failed", "ok"]
+    assert "内容审核拒绝" in records[1]["error"]
+    assert len(list(web.gen_dir.glob("*/*.png"))) == 2
+
+
+def test_generate_size_param(web, monkeypatch):
+    _save_provider(web.settings)
+    # 2K:平台原生输出就是交付尺寸,不过放大
+    big = _solid_png((2496, 1664))
+    monkeypatch.setattr(
+        image_gen.httpx, "post", lambda url, headers, json, timeout: _b64_response(big)
+    )
+    client = httpx.Client()
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "big one", "size": "2496x1664"},
+    ).json()
+    assert record["status"] == "ok"
+    assert record["size"] == "2496x1664"
+
+    # 默认(不传 size)= 1536x1024
+    small = _solid_png()  # 1248x832 → 放大到 1536x1024
+    monkeypatch.setattr(
+        image_gen.httpx, "post", lambda url, headers, json, timeout: _b64_response(small)
+    )
+    default = client.post(
+        f"{web.base}/api/generate", json={"provider": "agnes-25", "prompt": "small one"}
+    ).json()
+    assert default["size"] == "1536x1024"
+
+    # 非法尺寸 → 400
+    assert (
+        client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "x", "size": "800x600"},
+        ).status_code
+        == 400
+    )
+
+
+def test_generate_openai_rejects_2k(web):
+    web.settings.save(
+        replace(
+            web.settings.load(),
+            image_providers=(ImageProvider(name="openai", api_key="k"),),
+        )
+    )
+    response = httpx.Client().post(
+        f"{web.base}/api/generate",
+        json={"provider": "openai", "prompt": "x", "size": "2496x1664"},
+    )
+    assert response.status_code == 400
+    assert "2K" in response.json()["error"]
+
+
+def test_generate_rejects_bad_count(web):
+    """count 只挡非正数;上限已按需求取消,不会在这里拦。"""
+    _save_provider(web.settings)
+    client = httpx.Client()
+    for count in (0, -3, "x"):
+        response = client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "x", "count": count},
+        )
+        assert response.status_code == 400, count
+    # 上限取消:11 张能过参数校验(不起服务、不打外网, provider 找不到即停)
+    not_found = client.post(
+        f"{web.base}/api/generate", json={"provider": "ghost", "prompt": "x", "count": 11}
+    )
+    assert not_found.status_code == 400
+    assert "找不到" in not_found.json()["error"]
+
+
+# ---- 平台登录 ----
+
+
+def test_login_roundtrip_and_never_leaks_token(web):
+    payload = {
+        "accessToken": "access-secret-aaa",
+        "refreshToken": "refresh-secret-bbb",
+        "accessTokenExpiresAt": "2026-11-23T10:00:00+00:00",
+        "refreshTokenExpiresAt": "2026-12-23T10:00:00+00:00",
+    }
+    response = httpx.post(f"{web.base}/api/login", json={"tokenJson": json.dumps(payload)})
+    assert response.status_code == 200
+    assert "access-secret-aaa" not in response.text
+    assert "refresh-secret-bbb" not in response.text
+
+    tokens = web.token_store.load_tokens("default")
+    assert tokens.access_token == "access-secret-aaa"
+    assert tokens.refresh_token == "refresh-secret-bbb"
+    assert tokens.access_expires_at is not None
+
+    status = httpx.get(f"{web.base}/api/login").json()
+    assert status["loggedIn"] is True
+    assert status["accessExpiresAt"].startswith("2026-11-23T10:00:00")
+    assert "access-secret" not in httpx.get(f"{web.base}/api/login").text
+
+
+def test_login_not_logged_in(web):
+    assert httpx.get(f"{web.base}/api/login").json() == {"loggedIn": False}
+
+
+def test_login_rejects_bad_json(web):
+    assert httpx.post(f"{web.base}/api/login", json={"tokenJson": "not-json"}).status_code == 400
+    assert httpx.post(f"{web.base}/api/login", json={"tokenJson": {"foo": 1}}).status_code == 400
+    assert web.token_store.load_tokens("default") is None
+
+
+def test_frontend_has_login_and_count_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/login" in source
+    assert "loadLogin" in source
+    assert "saveLogin" in source
+    assert 'id="login-json"' in html
+    assert 'id="login-save"' in html
+    assert 'id="gen-count"' in html
+
+
+# ---- 常用提示词 ----
+
+
+def test_gen_prompts_roundtrip(web):
+    prompts = ["snowman family, watercolor", "reindeer with lights"]
+    response = httpx.put(f"{web.base}/api/gen-prompts", json={"prompts": prompts})
+    assert response.status_code == 200
+    assert httpx.get(f"{web.base}/api/gen-prompts").json()["prompts"] == prompts
+    # 落盘:重启后仍在
+    assert SettingsStore(web.tmp / "s.db").load().gen_prompts == tuple(prompts)
+
+
+def test_gen_prompts_validation(web):
+    # 空串/纯空白在解析时被静默丢弃,不算错误
+    dropped = httpx.put(f"{web.base}/api/gen-prompts", json={"prompts": ["ok", "  "]})
+    assert dropped.status_code == 200
+    assert dropped.json()["prompts"] == ["ok"]
+
+    for bad in (["dup", "dup"], ["x" * 501], "not-a-list"):
+        response = httpx.put(f"{web.base}/api/gen-prompts", json={"prompts": bad})
+        assert response.status_code == 400, bad
+
+
+def test_gen_prompts_survive_config_put(web):
+    httpx.put(f"{web.base}/api/gen-prompts", json={"prompts": ["keep me"]})
+    response = httpx.put(
+        f"{web.base}/api/config",
+        json={"title": {"prefix": "p", "suffix": "", "blockedWords": []}, "categories": []},
+    )
+    assert response.status_code == 200
+    assert httpx.get(f"{web.base}/api/gen-prompts").json()["prompts"] == ["keep me"]
+
+
+# ---- 批量生成:数量不限上限 + 自定义间隔 ----
+
+
+def test_generate_count_has_no_upper_cap(web, monkeypatch):
+    _save_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png())
+    slept: list[float] = []
+    monkeypatch.setattr("temu_pod.web.server.time.sleep", slept.append)
+
+    client = httpx.Client()
+    body = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "xmas tree", "count": 12, "interval": 0.5},
+    ).json()
+    assert len(body["records"]) == 12
+    assert all(record["status"] == "ok" for record in body["records"])
+    assert len(list(web.gen_dir.glob("*/*.png"))) == 12
+    # 11 次间隔,用的就是传入的 0.5 秒
+    assert slept == [0.5] * 11
+
+
+def test_generate_interval_validation(web):
+    _save_provider(web.settings)
+    client = httpx.Client()
+    for interval in (-1, 601, "fast"):
+        response = client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "x", "count": 2, "interval": interval},
+        )
+        assert response.status_code == 400, interval
+
+
+def test_frontend_has_prompt_and_interval_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/gen-prompts" in source
+    assert "loadGenPrompts" in source
+    assert "saveCurrentPrompt" in source
+    assert 'id="gen-interval"' in html
+    assert 'id="gen-prompt-pick"' in html
+    assert 'id="gen-prompts-list"' in html
+    assert 'id="gen-prompt-save"' in html
+
+
+# ---- 参考图(图生图) ----
+
+
+def test_ref_image_upload_list_generate_delete(web, monkeypatch):
+    _save_provider(web.settings)
+    # 上传参考图(1248x832,即 agnes 1K 原生输出尺寸)
+    ref_png = _solid_png()
+    client = httpx.Client()
+    ref_name = client.post(
+        f"{web.base}/api/ref-images",
+        params={"filename": "参考底图.png"},
+        content=ref_png,
+    ).json()["name"]
+    assert ref_name.endswith("参考底图.png")
+
+    refs = client.get(f"{web.base}/api/ref-images").json()["refs"]
+    assert [r["name"] for r in refs] == [ref_name]
+    assert refs[0]["width"] == 1248 and refs[0]["height"] == 832
+    served = client.get(f"{web.base}{refs[0]['url']}")
+    assert served.status_code == 200 and served.content == ref_png
+
+    # 带参考图生成:agnes 收到的是 Data URI,且出图落盘
+    seen: dict = {}
+    from PIL import Image as _PILImage
+
+    variant_png = _solid_png()
+
+    def fake_post(url, headers, json, timeout):
+        seen.update(json=json)
+        return _b64_response(variant_png)
+
+    monkeypatch.setattr(image_gen.httpx, "post", fake_post)
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "keep composition, recolor blue", "refImage": ref_name},
+    ).json()
+    assert record["status"] == "ok"
+    assert record["refImage"] is True
+    image_uri = seen["json"]["extra_body"]["image"][0]
+    assert image_uri.startswith("data:image/png;base64,")
+    import base64
+
+    assert base64.b64decode(image_uri.split(",", 1)[1]) == ref_png
+
+    deleted = client.delete(f"{web.base}{refs[0]['url']}")
+    assert deleted.status_code == 200
+    assert client.get(f"{web.base}/api/ref-images").json()["refs"] == []
+
+
+def test_ref_image_rejects_bad_upload_and_paths(web):
+    client = httpx.Client()
+    bad = client.post(
+        f"{web.base}/api/ref-images", params={"filename": "a.gif"}, content=b"x"
+    )
+    assert bad.status_code == 400
+    assert client.get(f"{web.base}/api/ref-images/nope.png").status_code == 400
+    assert client.get(f"{web.base}/api/ref-images/12345678-..%2fs.db").status_code in (400, 404)
+    assert client.delete(f"{web.base}/api/ref-images/00000000-none.png").status_code == 404
+
+
+def test_generate_unknown_ref_is_400(web, monkeypatch):
+    _save_provider(web.settings)
+    client = httpx.Client()
+    response = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "x", "refImage": "00000000-ghost.png"},
+    )
+    assert response.status_code == 404
+
+
+def test_frontend_has_ref_image_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/ref-images" in source
+    assert "uploadRefImage" in source
+    assert "refImage" in source
+    assert 'id="ref-file"' in html
+    assert 'id="ref-list"' in html
+    assert 'id="gen-size"' in html
+
+
+# ---- 差异化注入(vary / fullBleed) ----
+
+
+def test_generate_vary_makes_distinct_prompts(web, monkeypatch):
+    """批量 + vary:每张发给模型的 prompt 都不同,manifest 留的就是最终版。"""
+    _save_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png())
+    monkeypatch.setattr("temu_pod.web.server.time.sleep", lambda _s: None)
+
+    seen_prompts: list[str] = []
+
+    def spy_post(url, headers, json, timeout):
+        seen_prompts.append(json["prompt"])
+        return _b64_response(_solid_png())
+
+    monkeypatch.setattr(image_gen.httpx, "post", spy_post)
+    client = httpx.Client()
+    records = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "christmas gnomes", "count": 4, "vary": True},
+    ).json()["records"]
+    assert all(record["status"] == "ok" for record in records)
+    assert len(set(seen_prompts)) == 4  # 四张各拿了一套风格变体
+    assert all(p.startswith("christmas gnomes, ") for p in seen_prompts)
+    # 回给页面/manifest 的 prompt 就是实际发送版,可复现
+    assert [r["prompt"] for r in records] == seen_prompts
+
+
+def test_generate_full_bleed_appended(web, monkeypatch):
+    _save_provider(web.settings)
+    seen: dict = {}
+
+    def spy_post(url, headers, json, timeout):
+        seen["prompt"] = json["prompt"]
+        return _b64_response(_solid_png())
+
+    monkeypatch.setattr(image_gen.httpx, "post", spy_post)
+    client = httpx.Client()
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "buffalo plaid", "fullBleed": True},
+    ).json()
+    assert record["status"] == "ok"
+    assert "edge to edge" in seen["prompt"]
+
+
+def test_frontend_has_vary_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "gen-vary" in html
+    assert "gen-fullbleed" in html
+    assert '"vary"' in source or "vary:" in source

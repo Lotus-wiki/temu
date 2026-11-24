@@ -1,0 +1,444 @@
+"""AI 文生图:provider 可插拔的图案生成 + 硬指标质检 + 产物落盘。
+
+设计要点(2026-11 拷问结论,详见 _scratch/ai_patterns.py 验证过程):
+- 整幅场景图标准:不要透明底、不抠图,模型自己画的背景就是画面的一部分
+- OpenAI gpt-image-1:原生 background=transparent 参数;agnes-image-2.x:无此参数
+- agnes 2.1/2.5 用档位尺寸(2K + 3:2 = 2496x1664,文档保证输出尺寸),
+  2.0 用精确尺寸 1536x1024(非标档,可能被标准化)
+- 质检只查硬指标:PNG / 分辨率 / 文件大小;失败跳过继续,429 等 Retry-After 重试一次
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import random
+import re
+import shutil
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+
+import httpx
+import numpy as np
+from PIL import Image
+
+from temu_pod.settings import ImageProvider
+
+# ---- 生成参数 ----
+
+SIZE = "1536x1024"          # gpt-image-1 原生 3:2 档;也是 agnes 2.0 的精确尺寸
+QUALITY = "medium"          # gpt-image-1 档位,约 $0.07/张
+BACKGROUND = "transparent"  # 仅 OpenAI 支持;agnes 忽略
+MAX_BYTES = 10 * 1024 * 1024
+RATE_LIMIT_RETRIES = 1      # 429 专用重试次数
+REQUEST_INTERVAL = 2.0      # 批量生成时的请求间隔(秒),守 RPM 限制
+
+# 新命名:日期(yyyymmdd) + 4 位补零序号,如 202611230001.png;
+# 老命名 NNN_slug.png 启动迁移后不再产生,但保留兼容(历史文件/quarantine 都不炸)
+NEW_FILE_RE = re.compile(r"^(\d{8})(\d{4})\.png$")
+LEGACY_FILE_RE = re.compile(r"^(\d{3})_")
+GEN_FILE_RE = re.compile(r"^(?:\d{12}|\d{3}_[0-9A-Za-z][0-9A-Za-z-]*)\.png$")
+
+
+@dataclass
+class GenerateResult:
+    ok: bool
+    png_bytes: bytes = b""
+    error: str = ""
+    attempts: int = 1
+
+
+def _parse_error(response: httpx.Response) -> str:
+    try:
+        return str(response.json().get("error", {}).get("message", response.text[:200]))
+    except (ValueError, AttributeError):
+        return response.text[:200]
+
+
+def _post_json(url: str, api_key: str, payload: dict, timeout: float) -> GenerateResult:
+    """发一次请求并把响应规整成 GenerateResult;429 在这里重试。"""
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            response = httpx.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=timeout,
+            )
+        except httpx.HTTPError as exc:
+            return GenerateResult(False, error=f"网络错误:{exc}", attempts=attempts)
+        if response.status_code == 200:
+            data = response.json()["data"][0]
+            if data.get("b64_json"):
+                return GenerateResult(
+                    True, png_bytes=base64.b64decode(data["b64_json"]), attempts=attempts
+                )
+            return GenerateResult(False, error="响应里没有 b64_json", attempts=attempts)
+        if response.status_code == 429 and attempts <= RATE_LIMIT_RETRIES:
+            retry_after = int(response.headers.get("Retry-After", "20"))
+            time.sleep(retry_after)
+            continue
+        # 内容审核拒绝(400)和别的错误都一样:记日志跳过,不中断批次
+        return GenerateResult(
+            False, error=f"HTTP {response.status_code}:{_parse_error(response)}", attempts=attempts
+        )
+
+
+class OpenAIGenerator:
+    """gpt-image-1:OpenAI 兼容的 /images/generations 接口。
+
+    参考图裂变走 image 参数(base64 字符串)。gpt-image-1 只有 1024x1024 /
+    1536x1024 / 1024x1536 三档,没有 2K:选 2K 直接拒绝。
+    """
+
+    size = "1536x1024"
+    expected_size = (1536, 1024)
+
+    def __init__(self, provider: ImageProvider, tier: str = "1K") -> None:
+        if tier != "1K":
+            raise ValueError("gpt-image-1 只支持 1536x1024,没有 2K 档")
+        self.config = provider
+
+    def generate(self, prompt: str, ref_b64: str | None = None) -> GenerateResult:
+        payload: dict = {
+            "model": self.config.model,
+            "prompt": prompt,
+            "size": SIZE,
+            "quality": QUALITY,
+            "background": BACKGROUND,
+            "n": 1,
+        }
+        if ref_b64:
+            payload["image"] = ref_b64
+        return _post_json(
+            f"{self.config.base_url.rstrip('/')}/images/generations",
+            self.config.api_key,
+            payload,
+            timeout=180.0,
+        )
+
+
+class AgnesGenerator:
+    """agnes-image-2.x-flash:端点兼容,但没有 background/quality 参数。
+
+    尺寸走档位 + 宽高比(文档保证输出尺寸)。注意 agnes 的 1K 3:2 原生只有
+    1248x832(实测:请求 1536x1024 会被标准化成 1248x832),要交 1536x1024 的
+    成品只能本地 Lanczos 放大 1.23 倍,代价可控。
+    response_format 必须放 extra_body 内部(顶层会报错):文生图用 return_base64
+    拿图,图生图(base64 输出)用 extra_body.response_format = "b64_json"。
+    文档建议超时 60-360s,这里放到 300s。
+    """
+
+    # 档位 → (请求载荷, 平台实际输出, 交付尺寸)
+    _TIERS = {
+        "1K": ({"size": "1K", "ratio": "3:2"}, (1248, 832), (1536, 1024)),
+        "2K": ({"size": "2K", "ratio": "3:2"}, (2496, 1664), (2496, 1664)),
+    }
+
+    def __init__(self, provider: ImageProvider, tier: str = "1K") -> None:
+        self.config = provider
+        if self.config.model == "agnes-image-2.0-flash":
+            # 2.0 没有档位参数,只认精确尺寸(1536x1024 是非标档,可能被标准化,待实测)
+            self.size = "1536x1024"
+            self._size_payload = {"size": "1536x1024"}
+            self._raw_size = (1536, 1024)
+            self.expected_size = (1536, 1024)
+            return
+        if tier not in self._TIERS:
+            raise ValueError(f"agnes 不支持的尺寸档位:{tier}")
+        size_payload, raw_size, final_size = self._TIERS[tier]
+        self.size = f"{final_size[0]}x{final_size[1]}"
+        self._size_payload = size_payload
+        self._raw_size = raw_size
+        self.expected_size = final_size
+
+    def generate(self, prompt: str, ref_b64: str | None = None) -> GenerateResult:
+        payload: dict = {
+            "model": self.config.model,
+            "prompt": prompt,
+            "return_base64": True,
+            **self._size_payload,
+        }
+        if ref_b64:
+            # 图生图:image 收公网 URL 或 Data URI,本机图只能走 Data URI;
+            # base64 输出必须放 extra_body.response_format(顶层会报错)
+            payload["return_base64"] = False
+            payload["extra_body"] = {
+                "image": [f"data:image/png;base64,{ref_b64}"],
+                "response_format": "b64_json",
+            }
+        result = _post_json(
+            f"{self.config.base_url.rstrip('/')}/images/generations",
+            self.config.api_key,
+            payload,
+            timeout=300.0,
+        )
+        if result.ok and result.png_bytes:
+            result.png_bytes = self._to_final_size(result.png_bytes)
+        return result
+
+    def _to_final_size(self, png_bytes: bytes) -> bytes:
+        """平台输出与交付尺寸不一致时本地放大;输出尺寸出乎意料就原样交回质检拦。"""
+        if self._raw_size == self.expected_size:
+            return png_bytes
+        image = Image.open(BytesIO(png_bytes))
+        if image.size == self.expected_size:
+            return png_bytes
+        if image.size != self._raw_size:
+            return png_bytes  # 不是平台承诺的档位尺寸,别乱缩放,让质检报出来
+        image = image.resize(self.expected_size, Image.LANCZOS)
+        out = BytesIO()
+        image.save(out, "PNG")
+        return out.getvalue()
+
+
+def make_generator(provider: ImageProvider, tier: str = "1K"):
+    """按名字/域名挑 generator;都不像就当 OpenAI 兼容处理。tier: "1K" / "2K"。"""
+    marker = f"{provider.name} {provider.base_url}".lower()
+    if "agnes" in marker:
+        return AgnesGenerator(provider, tier)
+    return OpenAIGenerator(provider, tier)
+
+
+# ---------------------------------------------------------------------------
+# 提示词变体注入:同一 prompt 批量生成时,模型总是收敛到最常见构图(agnes 没有
+# seed/temperature 可调),差异化只能在提示词层面造。每张从三个词库各抽一个
+# 修饰词,同批 N 张天然岔开;manifest 记录最终发送的 prompt,可复现。
+# ---------------------------------------------------------------------------
+
+STYLE_MODIFIERS = [
+    "watercolor painting style",
+    "flat vector illustration with clean shapes",
+    "hand-drawn doodle style with ink outlines",
+    "vintage retro poster style with screen print texture",
+    "cozy storybook illustration style",
+    "embroidery stitch texture style",
+    "risograph print style with grainy texture",
+    "paper cut-out collage style",
+    "block print linocut style",
+]
+
+COMPOSITION_MODIFIERS = [
+    "dense allover repeating layout",
+    "elements arranged in a border around the edges",
+    "single large central motif with small accents",
+    "scattered playful arrangement across the whole canvas",
+    "symmetrical balanced composition",
+    "diagonal dynamic composition",
+]
+
+COLOR_MODIFIERS = [
+    "warm red and gold color palette",
+    "cool blue and silver color palette",
+    "soft pastel color palette",
+    "high contrast festive color palette",
+    "muted earthy vintage color palette",
+    "candy bright cheerful color palette",
+]
+
+# 模型对「铺满画布」的理解常不到位:直接说 full bleed / edge to edge 比
+# 「pattern」「seamless」这类间接词管用
+FULL_BLEED_MODIFIER = (
+    "seamless pattern that fills the entire canvas edge to edge, "
+    "full bleed, no empty background, no border margin"
+)
+
+
+def vary_prompt(prompt: str, full_bleed: bool = False, rng: random.Random | None = None) -> str:
+    """给 prompt 注入随机风格/构图/色调修饰词,让同批生成的图差异化。"""
+    chooser = rng or random
+    parts = [
+        prompt.strip(),
+        chooser.choice(STYLE_MODIFIERS),
+        chooser.choice(COMPOSITION_MODIFIERS),
+        chooser.choice(COLOR_MODIFIERS),
+    ]
+    if full_bleed:
+        parts.append(FULL_BLEED_MODIFIER)
+    return ", ".join(part for part in parts if part)
+
+
+# ---------------------------------------------------------------------------
+# 质检与落盘
+# ---------------------------------------------------------------------------
+
+
+def check_image(png_bytes: bytes, expected_size: tuple[int, int]) -> list[str]:
+    """硬指标:PNG / 分辨率 / 大小。整幅场景图标准是满幅画面(可以是 RGB 全底,
+    也可以是带不透明 alpha 的 RGBA),有透明通道时只拦「几乎全透明」的废片。"""
+    problems: list[str] = []
+    if len(png_bytes) > MAX_BYTES:
+        problems.append(f"文件过大:{len(png_bytes) / 1024 / 1024:.1f}MB")
+    try:
+        image = Image.open(BytesIO(png_bytes))
+    except Exception as exc:  # PIL 抛的错类型很杂,这里图省事
+        return problems + [f"不是有效图片:{exc}"]
+    if image.format != "PNG":
+        problems.append(f"格式是 {image.format},不是 PNG")
+    if image.size != expected_size:
+        problems.append(f"分辨率 {image.size},不是 {expected_size}")
+    if image.mode == "RGBA":
+        alpha = np.asarray(image.getchannel("A"))
+        ratio = int((alpha < 16).sum()) / float(image.width * image.height)
+        if ratio > 0.95:
+            problems.append(f"透明像素占比 {ratio:.1%},几乎全透明")
+    return problems
+
+
+def slugify(topic: str, fallback: str) -> str:
+    slug = re.sub(r"[^0-9A-Za-z]+", "-", topic).strip("-").lower()
+    return (slug or fallback)[:40]
+
+
+def output_dir(root: Path, when: datetime | None = None) -> Path:
+    day = (when or datetime.now(timezone.utc)).strftime("%Y%m%d")
+    path = root / day
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def next_index(out_dir: Path) -> int:
+    """按目录里已有的最大编号 +1,别用清单长度:多次跑会互相覆盖。
+
+    新老两种命名都要认:202611230001.png 取后 4 位,001_old.png 取前 3 位。
+    """
+    highest = 0
+    for existing in out_dir.glob("*.png"):
+        new = NEW_FILE_RE.match(existing.name)
+        if new:
+            highest = max(highest, int(new.group(2)))
+            continue
+        legacy = LEGACY_FILE_RE.match(existing.name)
+        if legacy:
+            highest = max(highest, int(legacy.group(1)))
+    return highest + 1
+
+
+def new_file_name(date: str, index: int) -> str:
+    """图库文件名:日期 + 4 位补零序号,如 202611230001.png。"""
+    return f"{date}{index:04d}.png"
+
+
+def migrate_legacy_names(root: Path) -> list[tuple[str, str]]:
+    """把老命名 NNN_slug.png 迁成 yyyymmddNNNN.png(序号沿用旧前缀,顺序不乱)。
+
+    幂等:已是新命名的跳过;目标名被占(理论上不该发生)就顺延空位。
+    顺手把 manifest.json 里的 file/quarantine 字段改成新名。
+    """
+    renames: list[tuple[str, str]] = []
+    if not root.is_dir():
+        return renames
+    mapping: dict[str, str] = {}
+    for day_dir in sorted(root.iterdir()):
+        if not (day_dir.is_dir() and re.fullmatch(r"\d{8}", day_dir.name)):
+            continue
+        date = day_dir.name
+        used = {p.name for p in day_dir.glob("*.png")}
+        for path in sorted(day_dir.glob("*.png")):
+            legacy = LEGACY_FILE_RE.match(path.name)
+            if not legacy:
+                continue
+            index = int(legacy.group(1))
+            target = new_file_name(date, index)
+            while target in used:  # 撞名就顺延,绝不覆盖
+                index += 1
+                target = new_file_name(date, index)
+            path.rename(day_dir / target)
+            used.add(target)
+            renames.append((path.name, target))
+            mapping[path.name] = target
+
+    if mapping:
+        manifest_path = root / "manifest.json"  # 旧版把清单放在根目录的也兼容
+        candidates = [manifest_path] + [
+            d / "manifest.json" for d in root.iterdir() if d.is_dir()
+        ]
+        for candidate in candidates:
+            if not candidate.is_file():
+                continue
+            try:
+                rows = json.loads(candidate.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            changed = False
+            for row in rows if isinstance(rows, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                for key in ("file", "quarantine"):
+                    if row.get(key) in mapping:
+                        row[key] = mapping[row[key]]
+                        changed = True
+            if changed:
+                candidate.write_text(
+                    json.dumps(rows, ensure_ascii=False, indent=2), "utf-8"
+                )
+    return renames
+
+
+def append_manifest(out_dir: Path, record: dict) -> None:
+    manifest_path = out_dir / "manifest.json"
+    manifest = (
+        json.loads(manifest_path.read_text("utf-8")) if manifest_path.exists() else []
+    )
+    manifest.append(record)
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), "utf-8")
+
+
+# 归档目录:冷存储,图库列表/迁移/网页服务都不碰它
+ARCHIVE_DIR = "_archive"
+
+
+def list_files(root: Path) -> list[dict]:
+    """递归列出产物(新日期在前、同日期编号大的在前),带尺寸方便前端排版。
+
+    只认 yyyymmdd 日期目录;_archive 和 _refs 不在图库里出现。
+    """
+    files: list[dict] = []
+    if not root.is_dir():
+        return files
+    for path in sorted(root.glob("*/*.png")):
+        if not re.fullmatch(r"\d{8}", path.parent.name):
+            continue
+        record = {
+            "date": path.parent.name,
+            "name": path.name,
+            "url": f"/api/gen-files/{path.parent.name}/{path.name}",
+            "bytes": path.stat().st_size,
+        }
+        try:
+            with Image.open(path) as image:
+                record["width"], record["height"] = image.size
+        except Exception:
+            pass
+        files.append(record)
+    files.sort(key=lambda item: (item["date"], item["name"]), reverse=True)
+    return files
+
+
+def archive_days(root: Path, keep_today: bool = True) -> list[str]:
+    """把日期目录整体挪进 _archive/(当天默认保留),返回挪走的目录名。
+
+    幂等:再跑一遍没有可挪的就返回空。_archive 里已有同名目录时按文件合并。
+    """
+    moved: list[str] = []
+    if not root.is_dir():
+        return moved
+    today = datetime.now(timezone.utc).strftime("%Y%m%d")
+    archive_root = root / ARCHIVE_DIR
+    for day_dir in sorted(root.iterdir()):
+        if not day_dir.is_dir() or not re.fullmatch(r"\d{8}", day_dir.name):
+            continue
+        if keep_today and day_dir.name == today:
+            continue
+        archive_root.mkdir(exist_ok=True)
+        shutil.move(str(day_dir), str(archive_root / day_dir.name))
+        moved.append(day_dir.name)
+    return moved

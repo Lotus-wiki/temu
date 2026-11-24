@@ -469,12 +469,20 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     if stale:
         print(f"发现 {stale} 个上次未跑完的批次,已标记为失败")
 
+    # 图库老命名(NNN_slug.png)→ yyyymmddNNNN.png,幂等,只在有旧文件时动手
+    from temu_pod import image_gen
+
+    renamed = image_gen.migrate_legacy_names(data_dir() / "gen_patterns")
+    if renamed:
+        print(f"图库命名迁移:{len(renamed)} 个文件改为 yyyymmdd+4 位序号")
+
     runner = BatchRunner(reports, _make_client)
     context = ServerContext(
         reports=reports,
         settings=SettingsStore(data_dir() / "settings.db"),
         runner=runner,
         pattern_dir=data_dir() / "uploads",
+        token_store=Store(db_path()),
         client_factory=_make_client,
     )
     try:

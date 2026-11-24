@@ -8,24 +8,28 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 
+from temu_pod import image_gen
 from temu_pod.cn_client import CnError
-from temu_pod.config import PUBLIC_ASSET_BASE_URL
+from temu_pod.config import PUBLIC_ASSET_BASE_URL, data_dir
 from temu_pod.gallery import ALLOWED_SUFFIXES
-from temu_pod.models import MockupImage
+from temu_pod.models import MockupImage, tokens_from_browser_json
 from temu_pod.pipeline import PublishUncertain, publish_and_wait, sync_job
-from temu_pod.settings import AppConfig, validate_config
+from temu_pod.settings import AppConfig, ImageProvider, validate_config
 from temu_pod.tasks import (
     PHASE_FAILED,
     PHASE_PUBLISHING,
@@ -49,6 +53,9 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost"}
 # 发布确认串:网页端要求 body 里精确等于它,防止误点/误拼请求
 PUBLISH_CONFIRM = "PUBLISH"
 
+# 网页登录写 token 用的账号名,与 CLI `_DEFAULT_ACCOUNT` 保持一致
+_DEFAULT_ACCOUNT = "default"
+
 
 @dataclass
 class ServerContext:
@@ -59,6 +66,10 @@ class ServerContext:
     runner: Any = None
     static_dir: Path | None = None
     pattern_dir: Path | None = None
+    # AI 文生图产物根目录;None 用默认 data/gen_patterns
+    gen_dir: Path | None = None
+    # cn 站 token 存储(Store);None 表示本上下文不支持网页登录
+    token_store: Any = None
     client_factory: Callable[[], Any] | None = None
     # 发布后的轮询间隔;测试里调小,生产保持 5 秒
     publish_interval_s: float = 5.0
@@ -114,7 +125,17 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_error_json(self, status: int, message: str) -> None:
-        self._send_json({"error": message}, status=status)
+        body = _json_bytes({"error": message})
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        # 错误路径都会关连接(可能还没读完 body,防残留字节);必须明确告诉客户端
+        # Connection: close,否则 keep-alive 的客户端会把下一个请求发进一条
+        # 服务端即将关闭的连接,只看到「Server disconnected without a response」。
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _send_file(self, path: Path, content_type: str) -> None:
         body = path.read_bytes()
@@ -144,7 +165,11 @@ class Handler(BaseHTTPRequestHandler):
             # 没有读完 body,这条连接不能再来下一个请求了
             self.close_connection = True
             raise _ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "请求体过大")
-        return self.rfile.read(length) if length else b""
+        body = self.rfile.read(length) if length else b""
+        # _fail 会按 Content-Length 补读剩余字节;已读多少必须记账,否则把
+        # 已经消费过的 body 再读一遍,阻塞到客户端超时。
+        self._body_consumed = len(body)
+        return body
 
     def _read_json(self, limit: int = MAX_JSON_BYTES) -> dict:
         raw = self._read_body(limit)
@@ -184,7 +209,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:  # noqa: N802
         self._dispatch("PUT")
 
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._dispatch("DELETE")
+
     def _dispatch(self, method: str) -> None:
+        self._body_consumed = 0  # keep-alive 下 handler 复用,上一请求的计数必须清零
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         try:
@@ -208,10 +237,30 @@ class Handler(BaseHTTPRequestHandler):
             self._fail(method, HTTPStatus.INTERNAL_SERVER_ERROR, f"服务内部错误:{exc}")
 
     def _fail(self, method: str, status: int, message: str) -> None:
-        # 写请求可能还没消费完 body(校验在解析前失败),同连接再来请求会读到残留字节
+        # 写请求可能还没消费完 body(校验在解析前失败),同连接再来请求会读到残留字节。
+        # 直接关连接在 Windows 上容易触发 RST,客户端连这条错误响应都收不到(收一堆
+        # ReadError);先把 body 读完再回错误、再关连接,客户端就能稳定拿到 4xx。
         if method != "GET":
+            self._drain_body()
             self.close_connection = True
         self._send_error_json(status, message)
+
+    def _drain_body(self) -> None:
+        """尽力把未读的请求体读完,让客户端能稳定收到错误响应再关连接。
+
+        客户端可能已经把连接关了(或 keep-alive 复用时流状态不干净),这里任何
+        异常都吞掉:drain 只是优化,绝不能因为它让错误响应发不出去。
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            remaining = max(0, length - getattr(self, "_body_consumed", 0))
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (OSError, ValueError):
+            pass
 
     # ---- 只读接口 ----
 
@@ -395,10 +444,317 @@ class Handler(BaseHTTPRequestHandler):
             response.headers.get("content-type", "image/jpeg"),
         )
 
+    # ---- AI 文生图:服务商配置 / 生成 / 产物管理 ----
+
+    def _get_providers(self, params: dict, query: dict) -> None:
+        """列表给页面用,key 一律脱敏,绝不外泄原文。"""
+        config = self.context.settings.load()
+        self._send_json({"providers": [_provider_dict(p) for p in config.image_providers]})
+
+    def _get_gen_prompts(self, params: dict, query: dict) -> None:
+        config = self.context.settings.load()
+        self._send_json({"prompts": list(config.gen_prompts)})
+
+    def _put_gen_prompts(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        raw = body.get("prompts")
+        if not isinstance(raw, list):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "prompts 必须是数组")
+        config = replace(
+            self.context.settings.load(),
+            gen_prompts=AppConfig._gen_prompts_from(raw),  # noqa: SLF001
+        )
+        problems = validate_config(config)
+        if problems:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
+        self.context.settings.save(config)
+        self._send_json({"prompts": list(config.gen_prompts)})
+
+    def _put_providers(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        raw = body.get("providers")
+        if not isinstance(raw, list):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "providers 必须是数组")
+
+        current = self.context.settings.load()
+        merged: list[ImageProvider] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "服务商配置必须是对象")
+            name = str(item.get("name") or "").strip()
+            if not name:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "服务商名称不能为空")
+            base_url = str(item.get("baseUrl") or ImageProvider.base_url)
+            model = str(item.get("model") or ImageProvider.model)
+            enabled = item.get("enabled") is not False
+            api_key = str(item.get("apiKey") or "")
+            existing = current.provider_for(name)
+            # 脱敏值或空串 = 「没改」,保留库里的原 key
+            if existing is not None and (not api_key or api_key == _mask_key(existing.api_key)):
+                api_key = existing.api_key
+            merged.append(
+                ImageProvider(
+                    name=name, base_url=base_url, model=model, api_key=api_key, enabled=enabled
+                )
+            )
+
+        config = replace(current, image_providers=tuple(merged))
+        problems = validate_config(config)
+        if problems:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
+        self.context.settings.save(config)
+        self._send_json({"providers": [_provider_dict(p) for p in config.image_providers]})
+
+    def _post_generate(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        prompt = body.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "prompt 不能为空")
+        raw_count = body.get("count", 1)
+        try:
+            count = int(raw_count)
+        except (TypeError, ValueError):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "count 必须是正整数") from None
+        if count < 1:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "count 必须是正整数")
+        # 间隔秒数:默认守服务商 RPM,用户可以自己调(429 有重试兜底)
+        raw_interval = body.get("interval", image_gen.REQUEST_INTERVAL)
+        try:
+            interval_s = float(raw_interval)
+        except (TypeError, ValueError):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "interval 必须是 0-600 的数字") from None
+        if not (0 <= interval_s <= 600):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "interval 必须是 0-600 的数字")
+        # 交付尺寸:agnes 的 1K 原生是 1248x832,交付 1536x1024 由本地放大补齐
+        size_map = {"1536x1024": "1K", "2496x1664": "2K"}
+        size = str(body.get("size") or "1536x1024")
+        if size not in size_map:
+            raise _ApiError(
+                HTTPStatus.BAD_REQUEST, f"size 只支持 {'、'.join(size_map)}(收到 {size!r})"
+            )
+
+        config = self.context.settings.load()
+        name = body.get("provider")
+        if name:
+            provider = config.provider_for(str(name))
+            if provider is None or not provider.enabled:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, f"找不到启用的服务商:{name}")
+        else:
+            enabled = [p for p in config.image_providers if p.enabled]
+            if not enabled:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "还没有配置 AI 生成服务商")
+            provider = enabled[0]
+
+        # 差异化注入:同一 prompt 批量生成容易收敛成一张脸,每张注入随机风格变体
+        vary = bool(body.get("vary"))
+        full_bleed = bool(body.get("fullBleed"))
+
+        try:
+            generator = image_gen.make_generator(provider, size_map[size])
+        except ValueError as exc:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from None
+        out_dir = image_gen.output_dir(_gen_root(self.context))
+        base_prompt = prompt.strip()
+
+        ref_b64: str | None = None
+        ref_name = body.get("refImage")
+        if ref_name:
+            ref_path = _ref_image_path(self.context, {"name": str(ref_name)})
+            ref_b64 = base64.b64encode(ref_path.read_bytes()).decode()
+
+        def final_prompt() -> str:
+            return (
+                image_gen.vary_prompt(base_prompt, full_bleed)
+                if vary
+                else (f"{base_prompt}, {image_gen.FULL_BLEED_MODIFIER}" if full_bleed else base_prompt)
+            )
+
+        if count == 1:
+            # 单张保持原语义:失败 502 / 质检不过 400,页面能直接拿到错误
+            record = self._generate_one(provider, generator, final_prompt(), out_dir, ref_b64)
+            if record["status"] == "failed":
+                raise _ApiError(HTTPStatus.BAD_GATEWAY, record["error"])
+            if record["status"] == "rejected":
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "质检不过:" + "、".join(record["problems"]))
+            self._send_json(record)
+            return
+
+        # 多张:逐张跑,单张失败不拖垮整批;每张的状态都在 records 里
+        records = []
+        for index in range(count):
+            record = self._generate_one(provider, generator, final_prompt(), out_dir, ref_b64)
+            records.append(record)
+            print(f"[generate {index + 1}/{count}] {record['status']} {record.get('file') or record.get('error') or record.get('problems')}", flush=True)
+            if index < count - 1:
+                time.sleep(interval_s)
+        self._send_json({"records": records})
+
+    def _generate_one(
+        self,
+        provider: ImageProvider,
+        generator: Any,
+        prompt: str,
+        out_dir: Path,
+        ref_b64: str | None = None,
+    ) -> dict:
+        result = generator.generate(prompt, ref_b64)
+        record: dict[str, Any] = {
+            "prompt": prompt,
+            "provider": provider.name,
+            "model": provider.model,
+            "size": generator.size,
+            "createdAt": datetime.now(timezone.utc).isoformat(),
+            "attempts": result.attempts,
+        }
+        if ref_b64:
+            record["refImage"] = True
+        if not result.ok:
+            record.update(status="failed", error=result.error)
+            image_gen.append_manifest(out_dir, record)
+            return record
+
+        problems = image_gen.check_image(result.png_bytes, generator.expected_size)
+        if problems:
+            record.update(status="rejected", problems=problems)
+            # 原始图留 quarantine,方便事后看废片长什么样
+            quarantine = out_dir / "quarantine"
+            quarantine.mkdir(exist_ok=True)
+            raw = quarantine / f"{image_gen.next_index(out_dir):03d}_{image_gen.slugify(prompt, 'gen')}.png"
+            raw.write_bytes(result.png_bytes)
+            record["quarantine"] = raw.name
+            image_gen.append_manifest(out_dir, record)
+            return record
+
+        path = out_dir / image_gen.new_file_name(out_dir.name, image_gen.next_index(out_dir))
+        path.write_bytes(result.png_bytes)
+        record.update(
+            status="ok",
+            file=path.name,
+            url=f"/api/gen-files/{out_dir.name}/{path.name}",
+            bytes=len(result.png_bytes),
+        )
+        image_gen.append_manifest(out_dir, record)
+        return record
+
+    def _get_gen_files(self, params: dict, query: dict) -> None:
+        self._send_json({"files": image_gen.list_files(_gen_root(self.context))})
+
+    def _get_gen_file(self, params: dict, query: dict) -> None:
+        path = _gen_file_path(self.context, params)
+        self._send_file(path, "image/png")
+
+    def _delete_gen_file(self, params: dict, query: dict) -> None:
+        path = _gen_file_path(self.context, params)
+        path.unlink()
+        self._send_json({"deleted": path.name})
+
+    # ---- AI 生成:参考图(图生图裂变的输入) ----
+
+    def _post_ref_image(self, params: dict, query: dict) -> None:
+        """原始字节上传,存 gen_root/_refs/;生成时按名字引用,不重复传图。"""
+        filename = (query.get("filename") or [""])[0]
+        base = _basename(filename)
+        if not base:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "缺少文件名")
+        if Path(base).suffix.lower() not in ALLOWED_SUFFIXES:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "参考图仅支持 jpg、jpeg、png 格式")
+        body = self._read_body(MAX_PATTERN_BYTES)
+        if not body:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "文件内容为空")
+        if len(body) > MAX_UPLOAD_BYTES:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "参考图不能超过 10MB")
+
+        refs_dir = _refs_root(self.context)
+        refs_dir.mkdir(parents=True, exist_ok=True)
+        stored = f"{uuid.uuid4().hex[:8]}-{base}"
+        (refs_dir / stored).write_bytes(body)
+        self._send_json({"name": stored})
+
+    def _get_ref_images(self, params: dict, query: dict) -> None:
+        refs_dir = _refs_root(self.context)
+        items: list[dict] = []
+        if refs_dir.is_dir():
+            for path in sorted(refs_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+                if not path.is_file():
+                    continue
+                record: dict[str, Any] = {
+                    "name": path.name,
+                    "url": f"/api/ref-images/{quote(path.name)}",
+                    "bytes": path.stat().st_size,
+                }
+                try:
+                    from PIL import Image
+
+                    with Image.open(path) as image:
+                        record["width"], record["height"] = image.size
+                except Exception:
+                    pass
+                items.append(record)
+        self._send_json({"refs": items})
+
+    def _get_ref_image(self, params: dict, query: dict) -> None:
+        path = _ref_image_path(self.context, params)
+        self._send_file(path, "image/png")
+
+    def _delete_ref_image(self, params: dict, query: dict) -> None:
+        path = _ref_image_path(self.context, params)
+        path.unlink()
+        self._send_json({"deleted": path.name})
+
+    # ---- cn 站登录(与 CLI `temu-pod login` 同一存储) ----
+
+    def _get_login(self, params: dict, query: dict) -> None:
+        store = self.context.token_store
+        tokens = store.load_tokens(_DEFAULT_ACCOUNT) if store is not None else None
+        if tokens is None:
+            self._send_json({"loggedIn": False})
+            return
+        self._send_json(
+            {
+                "loggedIn": True,
+                "accessExpiresAt": tokens.access_expires_at.isoformat()
+                if tokens.access_expires_at
+                else None,
+                "refreshExpiresAt": tokens.refresh_expires_at.isoformat()
+                if tokens.refresh_expires_at
+                else None,
+            }
+        )
+
+    def _post_login(self, params: dict, query: dict) -> None:
+        store = self.context.token_store
+        if store is None:
+            raise _ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "这个服务没有配置 token 存储")
+        body = self._read_json()
+        raw = body.get("tokenJson")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "tokenJson 不是合法 JSON") from None
+        try:
+            tokens = tokens_from_browser_json(raw)
+        except ValueError as exc:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, f"token 内容不合法:{exc}") from None
+        store.save_tokens(_DEFAULT_ACCOUNT, tokens)
+        # 只回状态,绝不回显凭据
+        self._send_json({"saved": True})
+
     # ---- 写接口 ----
 
     def _put_config(self, params: dict, query: dict) -> None:
-        config = AppConfig.from_dict(self._read_json())
+        raw = self._read_json()
+        config = AppConfig.from_dict(raw)
+        if "imageProviders" not in raw or "genPrompts" not in raw:
+            # 旧前端/手写的保存不带这两段:保留库里现有的,别顺手把 key 和提示词抹掉
+            existing = self.context.settings.load()
+            config = replace(
+                config,
+                image_providers=existing.image_providers
+                if "imageProviders" not in raw
+                else config.image_providers,
+                gen_prompts=existing.gen_prompts if "genPrompts" not in raw else config.gen_prompts,
+            )
         problems = validate_config(config)
         if problems:
             raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
@@ -542,6 +898,60 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             client.close()
         self._send_json({"job": synced})
+
+
+def _mask_key(api_key: str) -> str:
+    """给页面看的脱敏值;原样提交回来会被当成「没改」。"""
+    if len(api_key) > 8:
+        return f"{api_key[:3]}***{api_key[-4:]}"
+    return "***" if api_key else ""
+
+
+def _provider_dict(provider: ImageProvider) -> dict:
+    return {
+        "name": provider.name,
+        "baseUrl": provider.base_url,
+        "model": provider.model,
+        "apiKey": _mask_key(provider.api_key),
+        "hasKey": bool(provider.api_key),
+        "enabled": provider.enabled,
+    }
+
+
+def _gen_root(context: ServerContext) -> Path:
+    return context.gen_dir or data_dir() / "gen_patterns"
+
+
+def _gen_file_path(context: ServerContext, params: dict) -> Path:
+    """白名单式校验:日期目录 8 位数字、文件名 NNN_slug.png,不做任何路径拼接。"""
+    date = params.get("date") or ""
+    name = params.get("name") or ""
+    if not re.fullmatch(r"\d{8}", date) or not image_gen.GEN_FILE_RE.match(name):
+        raise _ApiError(HTTPStatus.BAD_REQUEST, "文件路径不合法")
+    path = (_gen_root(context) / date / name).resolve()
+    root = _gen_root(context).resolve()
+    if path.parent.parent != root or not path.is_file():
+        raise _ApiError(HTTPStatus.NOT_FOUND, "找不到这个文件")
+    return path
+
+
+def _refs_root(context: ServerContext) -> Path:
+    return _gen_root(context) / "_refs"
+
+
+def _ref_image_path(context: ServerContext, params: dict) -> Path:
+    """参考图文件名 = uuid8 前缀 + 原名;不含分隔符和 ..,按白名单查表。
+
+    中文名在 URL 里是百分号编码,先解码再校验:%2f 解码成 /、%2e%2e 解码成 ..
+    都会被正则和显式检查拦住。
+    """
+    name = unquote(str(params.get("name") or ""))
+    if not re.fullmatch(r"[0-9a-f]{8}-[^\\/]+", name) or ".." in name:
+        raise _ApiError(HTTPStatus.BAD_REQUEST, "参考图文件名不合法")
+    path = (_refs_root(context) / name).resolve()
+    if path.parent != _refs_root(context).resolve() or not path.is_file():
+        raise _ApiError(HTTPStatus.NOT_FOUND, "找不到这张参考图")
+    return path
 
 
 def _run_item(job: dict, context: ServerContext) -> dict:
@@ -697,7 +1107,21 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/goods/(?P<goods_id>\d+)/templates$"), "_get_goods_templates"),
     ("GET", re.compile(r"^/api/runs/(?P<id>\d+)$"), "_get_run"),
     ("GET", re.compile(r"^/api/media$"), "_get_media"),
+    ("GET", re.compile(r"^/api/providers$"), "_get_providers"),
+    ("GET", re.compile(r"^/api/gen-prompts$"), "_get_gen_prompts"),
+    ("GET", re.compile(r"^/api/ref-images$"), "_get_ref_images"),
+    ("GET", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_get_ref_image"),
+    ("GET", re.compile(r"^/api/login$"), "_get_login"),
+    ("GET", re.compile(r"^/api/gen-files$"), "_get_gen_files"),
+    ("GET", re.compile(r"^/api/gen-files/(?P<date>\d{8})/(?P<name>[^/]+)$"), "_get_gen_file"),
     ("PUT", re.compile(r"^/api/config$"), "_put_config"),
+    ("PUT", re.compile(r"^/api/providers$"), "_put_providers"),
+    ("PUT", re.compile(r"^/api/gen-prompts$"), "_put_gen_prompts"),
+    ("POST", re.compile(r"^/api/login$"), "_post_login"),
+    ("POST", re.compile(r"^/api/ref-images$"), "_post_ref_image"),
+    ("POST", re.compile(r"^/api/generate$"), "_post_generate"),
+    ("DELETE", re.compile(r"^/api/gen-files/(?P<date>\d{8})/(?P<name>[^/]+)$"), "_delete_gen_file"),
+    ("DELETE", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_delete_ref_image"),
     ("POST", re.compile(r"^/api/patterns$"), "_post_patterns"),
     ("POST", re.compile(r"^/api/runs$"), "_post_runs"),
     ("POST", re.compile(r"^/api/jobs/(?P<id>\d+)/publish$"), "_post_publish"),

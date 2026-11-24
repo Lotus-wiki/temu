@@ -1,4 +1,4 @@
-"""本地配置:标题规则、品类映射、SKU 子集。
+"""本地配置:标题规则、品类映射、SKU 子集、AI 图案生成服务商。
 
 配置整体存成一行 JSON,读不出来就用默认值。**不使用 dataclass 的默认工厂去猜
 平台字段**——这里只有用户自己的选择,平台数据一律实时拉取。
@@ -50,9 +50,32 @@ class CategoryMap:
 
 
 @dataclass(frozen=True)
+class ImageProvider:
+    """AI 图案生成服务商。按多家设计:现在只接 OpenAI,加 Gemini/fal 只加配置。
+
+    api_key 只存在本地 settings.db,绝不外传;enabled=False 的留在库里但不参与选择。
+    """
+
+    name: str
+    base_url: str = "https://api.openai.com/v1"
+    model: str = "gpt-image-1"
+    api_key: str = ""
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
 class AppConfig:
     title: TitleRules = field(default_factory=TitleRules)
     categories: tuple[CategoryMap, ...] = ()
+    image_providers: tuple[ImageProvider, ...] = ()
+    # 常用提示词:生成页一键填入,纯本地配置
+    gen_prompts: tuple[str, ...] = ()
+
+    def provider_for(self, name: str) -> ImageProvider | None:
+        for provider in self.image_providers:
+            if provider.name == name:
+                return provider
+        return None
 
     def sku_ids_for(self, goods_id: int) -> tuple[int, ...] | None:
         """None 表示不筛选(用平台全部 SKU)。"""
@@ -92,6 +115,17 @@ class AppConfig:
                 }
                 for category in self.categories
             ],
+            "imageProviders": [
+                {
+                    "name": provider.name,
+                    "baseUrl": provider.base_url,
+                    "model": provider.model,
+                    "apiKey": provider.api_key,
+                    "enabled": provider.enabled,
+                }
+                for provider in self.image_providers
+            ],
+            "genPrompts": list(self.gen_prompts),
         }
 
     @classmethod
@@ -134,7 +168,48 @@ class AppConfig:
                         template_ids=_as_int_tuple(item.get("templateIds")),
                     )
                 )
-        return cls(title=title, categories=tuple(categories))
+        return cls(
+            title=title,
+            categories=tuple(categories),
+            image_providers=cls._image_providers_from(data.get("imageProviders")),
+            gen_prompts=cls._gen_prompts_from(data.get("genPrompts")),
+        )
+
+    @staticmethod
+    def _gen_prompts_from(data: object) -> tuple[str, ...]:
+        if not isinstance(data, list):
+            return ()
+        prompts: list[str] = []
+        for item in data:
+            if isinstance(item, str) and item.strip():
+                prompts.append(item.strip())
+        return tuple(prompts)
+
+    @staticmethod
+    def _image_providers_from(data: object) -> tuple[ImageProvider, ...]:
+        if not isinstance(data, list):
+            return ()
+        providers: list[ImageProvider] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            base_url = item.get("baseUrl")
+            model = item.get("model")
+            api_key = item.get("apiKey")
+            enabled = item.get("enabled")
+            providers.append(
+                ImageProvider(
+                    name=name.strip(),
+                    base_url=base_url if isinstance(base_url, str) and base_url else ImageProvider.base_url,
+                    model=model if isinstance(model, str) and model else ImageProvider.model,
+                    api_key=api_key if isinstance(api_key, str) else "",
+                    enabled=enabled is not False,
+                )
+            )
+        return tuple(providers)
 
 
 def _as_int(value: object) -> int | None:
@@ -193,6 +268,30 @@ def validate_config(config: AppConfig) -> list[str]:
     for word in config.title.blocked_words:
         if not word.strip():
             problems.append("违禁词里有空字符串")
+
+    seen_providers: set[str] = set()
+    for provider in config.image_providers:
+        if not provider.name.strip():
+            problems.append("图案生成服务商缺少名称")
+        if provider.name in seen_providers:
+            problems.append(f"图案生成服务商名称重复:{provider.name}")
+        seen_providers.add(provider.name)
+        if not provider.api_key.strip():
+            problems.append(f"图案生成服务商 {provider.name} 缺少 apiKey")
+        if not provider.base_url.startswith(("http://", "https://")):
+            problems.append(f"图案生成服务商 {provider.name} 的 baseUrl 不合法")
+
+    seen_prompts: set[str] = set()
+    for prompt in config.gen_prompts:
+        if not prompt.strip():
+            problems.append("常用提示词里有空字符串")
+        if prompt in seen_prompts:
+            problems.append(f"常用提示词重复:{prompt[:30]}")
+        seen_prompts.add(prompt)
+        if len(prompt) > 500:
+            problems.append(f"常用提示词超长(>500 字):{prompt[:30]}…")
+    if len(config.gen_prompts) > 100:
+        problems.append("常用提示词最多 100 条")
 
     return problems
 

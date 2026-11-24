@@ -10,9 +10,11 @@
 </head>
 <body>
   <header class="topbar">
-    <h1 class="brand">temu-pod</h1>
+    <h1 class="brand">temu-pod<span class="tagline">本地上架台</span></h1>
     <nav>
       <button type="button" data-tab="run" class="active">上架</button>
+      <button type="button" data-tab="gen">生成</button>
+      <button type="button" data-tab="files">图库</button>
       <button type="button" data-tab="config">配置</button>
       <button type="button" data-tab="history">历史</button>
     </nav>
@@ -48,6 +50,71 @@
       </div>
 
       <ul id="items" class="items"></ul>
+    </section>
+
+    <!-- 生成 -->
+    <section id="tab-gen" hidden>
+      <div class="card">
+        <div class="row">
+          <label>服务商
+            <select id="gen-provider"></select>
+          </label>
+          <label>数量
+            <input id="gen-count" type="number" min="1" value="1">
+          </label>
+          <label>尺寸
+            <select id="gen-size">
+              <option value="1536x1024">1536×1024(默认)</option>
+              <option value="2496x1664">2496×1664(2K)</option>
+            </select>
+          </label>
+          <label>间隔(秒)
+            <input id="gen-interval" type="number" min="0" max="600" step="0.5" value="2">
+          </label>
+          <span class="hint" id="gen-provider-hint"></span>
+        </div>
+        <div class="row">
+          <label>常用提示词(选中即填入下面)
+            <select id="gen-prompt-pick"></select>
+          </label>
+        </div>
+        <div class="row">
+          <label>参考图(可选)
+            <input id="ref-file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+          </label>
+          <span class="hint" id="ref-hint">上传后选中一张,模型按它做裂变;不选 = 纯文生图</span>
+        </div>
+        <ul id="ref-list" class="ref-list"></ul>
+        <label class="block">提示词(想要什么画面直说,模型自己会画背景)
+          <textarea id="gen-prompt" rows="3" placeholder="例如:snowman family with knitted scarves, watercolor style"></textarea>
+        </label>
+        <p class="row">
+          <label class="check">
+            <input id="gen-vary" type="checkbox" checked>
+            每张注入随机变体(画风/构图/色调岔开,推荐)
+          </label>
+          <label class="check">
+            <input id="gen-fullbleed" type="checkbox">
+            铺满画布强化
+          </label>
+        </p>
+        <p class="row">
+          <button id="gen-submit" type="button" class="primary">生成</button>
+          <button id="gen-prompt-save" type="button">存为常用</button>
+          <span class="hint">在「配置」页管理服务商和模型;常用提示词在下方维护,改动即保存。</span>
+        </p>
+        <ul id="gen-prompts-list" class="picked"></ul>
+        <div id="gen-result"></div>
+      </div>
+    </section>
+
+    <!-- 图库 -->
+    <section id="tab-files" hidden>
+      <p>
+        <button id="files-refresh" type="button">刷新</button>
+        <span class="hint">生成产物都存在本机;「送入上架」后直接到「上架」页开始即可。</span>
+      </p>
+      <ul id="files-list" class="file-grid"></ul>
     </section>
 
     <!-- 配置 -->
@@ -86,6 +153,35 @@
         <p class="hint" id="sku-title">点品类行里的「选 SKU」拉取平台现有 SKU;全不勾 = 发全部,勾几个 = 只发这几个。</p>
         <ul id="sku-list" class="skus"></ul>
         <button id="apply-sku" type="button">应用到该品类</button>
+
+        <h2>平台登录(cn 站)</h2>
+        <p class="hint">token 与 CLI `temu-pod login` 同一存储;access token 到期前会自动续期,续期失败(refresh 也过期)时来这里重新登录。</p>
+        <p class="hint">当前状态:<span id="login-status">读取中…</span></p>
+        <label class="block">taojin_auth(DevTools → localStorage.getItem("taojin_auth") 的整段输出)
+          <textarea id="login-json" rows="3" placeholder='{"accessToken":"...","refreshToken":"..."}'></textarea>
+        </label>
+        <p class="row">
+          <button id="login-save" type="button" class="primary">登录</button>
+        </p>
+
+        <h2>AI 生成服务商</h2>
+        <p class="hint">key 只存在本机 settings.db,页面回显的是脱敏值;不改动就保持原样保存。同一家服务商的不同模型各加一条(如 agnes-21 / agnes-25)。</p>
+        <table class="table">
+          <thead>
+            <tr><th>启用</th><th>名称</th><th>baseUrl</th><th>模型</th><th>apiKey</th><th>操作</th></tr>
+          </thead>
+          <tbody id="cfg-providers"></tbody>
+        </table>
+        <div class="row">
+          <label>名称 <input id="new-prov-name" type="text" placeholder="agnes-25" autocomplete="off"></label>
+          <label class="grow">baseUrl <input id="new-prov-url" type="text" placeholder="api.agnes-ai.cn/v1" autocomplete="off"></label>
+          <label>模型 <input id="new-prov-model" type="text" placeholder="agnes-image-2.5-flash" autocomplete="off"></label>
+          <label>apiKey <input id="new-prov-key" type="text" autocomplete="off"></label>
+          <button id="add-provider" type="button">添加</button>
+        </div>
+        <p class="row">
+          <button id="save-providers" type="button" class="primary">保存服务商</button>
+        </p>
 
         <h2>套图模板</h2>
         <p class="hint" id="template-title">点品类行里的「选模板」从平台模板里挑;不勾 = 沿用系统默认模板,系统一个都没有时(例如地垫)必须勾。</p>

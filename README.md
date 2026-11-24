@@ -198,5 +198,6 @@ tests/
   fixtures/      # 来自真实抓包的响应样本
 docs/superpowers/
   specs/         # 设计文档
-  plans/         # 分阶段实施计划与实测记录
+  plans/         # 当前阶段的计划与工作回顾
+    archive/     # 已完成阶段(p1–p4)的计划与实测记录
 ```

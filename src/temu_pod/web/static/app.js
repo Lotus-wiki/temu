@@ -21,8 +21,16 @@ const RUN_STAGES = [
 ];
 
 const state = {
-  files: [],
+  patterns: [],  // 上架选图:{kind:"file", file} 本机文件 | {kind:"stored", name} 服务端已存(图库送入)
   config: null,
+  providers: null,
+  providersLoaded: false,
+  genPrompts: [],
+  genPromptsLoaded: false,
+  refImages: [],
+  refSelected: null,  // 选中的参考图名字;null = 纯文生图
+  refImagesLoaded: false,
+  filesLoaded: false,
   batchId: null,
   pollTimer: null,
   skuGoodsId: null,
@@ -100,11 +108,15 @@ function showTab(name) {
   for (const button of document.querySelectorAll("nav button")) {
     button.classList.toggle("active", button.dataset.tab === name);
   }
-  for (const id of ["run", "config", "history"]) {
+  for (const id of ["run", "gen", "files", "config", "history"]) {
     document.getElementById(`tab-${id}`).hidden = id !== name;
   }
   // 配置只在启动时读一次:切标签页不能把用户还没保存的改动冲掉
   if (name === "config" && state.config === null) loadConfig();
+  if (name === "gen" && !state.providersLoaded) loadProviders();
+  if (name === "gen" && !state.genPromptsLoaded) loadGenPrompts();
+  if (name === "gen" && !state.refImagesLoaded) loadRefImages();
+  if (name === "files" && !state.filesLoaded) loadFiles();
   if (name === "history") loadHistory();
 }
 
@@ -124,25 +136,39 @@ function addFiles(fileList) {
       setStatus(`跳过超过 10MB 的图:${file.name}`, "error");
       continue;
     }
-    const duplicate = state.files.some(
-      (item) => item.name === file.name && item.size === file.size
+    const duplicate = state.patterns.some(
+      (item) => item.kind === "file" && item.file.name === file.name && item.file.size === file.size
     );
-    if (!duplicate) state.files.push(file);
+    if (!duplicate) state.patterns.push({ kind: "file", file });
   }
+  renderPicked();
+}
+
+// 图库「送入上架」:文件已在服务端,直接登记名字,开始时不重复上传
+function sendToRun(name) {
+  if (state.patterns.some((item) => item.kind === "stored" && item.name === name)) {
+    setStatus(`${name} 已经在选择区里`);
+    return;
+  }
+  state.patterns.push({ kind: "stored", name });
+  renderPicked();
+  setStatus(`已把 ${name} 加入上架选择区(到「上架」页点开始)`, "ok");
+}
+
+function removePattern(item) {
+  state.patterns = state.patterns.filter((entry) => entry !== item);
   renderPicked();
 }
 
 function renderPicked() {
   const list = document.getElementById("picked");
   list.replaceChildren(
-    ...state.files.map((file) => {
-      const row = el("li", "", `${file.name} · ${(file.size / 1024).toFixed(0)} KB`);
+    ...state.patterns.map((item) => {
+      const label = item.kind === "file" ? `${item.file.name} · ${(item.file.size / 1024).toFixed(0)} KB` : item.name;
+      const row = el("li", "", label);
       const remove = el("button", "danger", "移除");
       remove.type = "button";
-      remove.addEventListener("click", () => {
-        state.files = state.files.filter((item) => item !== file);
-        renderPicked();
-      });
+      remove.addEventListener("click", () => removePattern(item));
       row.append(" ", remove);
       return row;
     })
@@ -161,7 +187,7 @@ async function startRun() {
   const category = currentCategory();
   const baseTitle = document.getElementById("base-title").value.trim();
 
-  if (!state.files.length) {
+  if (!state.patterns.length) {
     setStatus("先选至少一张图案", "error");
     return;
   }
@@ -179,7 +205,12 @@ async function startRun() {
   setStatus("正在上传图案…", "busy");
   try {
     const names = [];
-    for (const file of state.files) {
+    for (const item of state.patterns) {
+      if (item.kind === "stored") {
+        names.push(item.name);
+        continue;
+      }
+      const file = item.file;
       const result = await api(
         `/api/patterns?filename=${encodeURIComponent(file.name)}`,
         { method: "POST", body: file }
@@ -197,8 +228,8 @@ async function startRun() {
       }),
     });
     state.batchId = created.batchId;
-    // 已经提交过的文件不该留在选择区,免得手一滑重复发一遍
-    state.files = [];
+    // 已经提交过的图不该留在选择区,免得手一滑重复发一遍
+    state.patterns = [];
     document.getElementById("files").value = "";
     renderPicked();
     setStatus(`批次 ${created.batchId} 已提交,正在跑…`, "busy");
@@ -418,6 +449,493 @@ async function publishJob(item, button) {
   }
 }
 
+// ---- AI 生成:服务商 ----
+
+async function loadProviders() {
+  try {
+    const body = await api("/api/providers");
+    state.providers = body.providers || [];
+  } catch (err) {
+    setStatus(`读取生成服务商失败:${err.message}`, "error");
+    state.providers = [];
+  }
+  state.providersLoaded = true;
+  renderProviderSelect();
+  renderProviderTable();
+}
+
+function renderProviderSelect() {
+  const select = document.getElementById("gen-provider");
+  const enabled = (state.providers || []).filter((p) => p.enabled);
+  select.replaceChildren(
+    ...enabled.map((p) => {
+      const option = el("option", "", `${p.name} · ${p.model}`);
+      option.value = p.name;
+      return option;
+    })
+  );
+  document.getElementById("gen-provider-hint").textContent = enabled.length
+    ? ""
+    : "还没有启用的服务商,到「配置」页添加";
+}
+
+function renderProviderTable() {
+  const tbody = document.getElementById("cfg-providers");
+  tbody.replaceChildren(
+    ...(state.providers || []).map((provider, index) => {
+      const tr = el("tr");
+      tr.dataset.index = String(index);
+
+      const enabledTd = el("td");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = provider.enabled;
+      checkbox.dataset.field = "enabled";
+      enabledTd.append(checkbox);
+
+      tr.append(enabledTd);
+      for (const [field, placeholder] of [
+        ["name", "agnes-25"],
+        ["baseUrl", "https://api.agnes-ai.cn/v1"],
+        ["model", "agnes-image-2.5-flash"],
+        ["apiKey", provider.hasKey ? "留空保持不变" : "必填"],
+      ]) {
+        const td = el("td");
+        const input = el("input", "", provider[field] || "");
+        input.placeholder = placeholder;
+        input.dataset.field = field;
+        td.append(input);
+        tr.append(td);
+      }
+
+      const actions = el("td");
+      const remove = el("button", "danger", "删除");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        state.providers.splice(index, 1);
+        renderProviderTable();
+      });
+      actions.append(remove);
+      tr.append(actions);
+      return tr;
+    })
+  );
+}
+
+function addProvider() {
+  const name = document.getElementById("new-prov-name").value.trim();
+  if (!name) {
+    setStatus("服务商名称不能为空", "error");
+    return;
+  }
+  if ((state.providers || []).some((p) => p.name === name)) {
+    setStatus(`服务商 ${name} 已存在`, "error");
+    return;
+  }
+  state.providers.push({
+    name,
+    baseUrl: document.getElementById("new-prov-url").value.trim() || "https://api.openai.com/v1",
+    model: document.getElementById("new-prov-model").value.trim() || "gpt-image-1",
+    apiKey: document.getElementById("new-prov-key").value.trim(),
+    hasKey: Boolean(document.getElementById("new-prov-key").value.trim()),
+    enabled: true,
+  });
+  for (const id of ["new-prov-name", "new-prov-url", "new-prov-model", "new-prov-key"]) {
+    document.getElementById(id).value = "";
+  }
+  renderProviderTable();
+  renderProviderSelect();
+}
+
+async function saveProviders() {
+  // 从表格行回读:用户可能在渲染后改过输入框
+  const providers = [];
+  for (const row of document.querySelectorAll("#cfg-providers tr")) {
+    const item = { enabled: row.querySelector('[data-field="enabled"]').checked };
+    for (const input of row.querySelectorAll("input[data-field]")) {
+      if (input.dataset.field === "enabled") continue;
+      item[input.dataset.field] = input.value.trim();
+    }
+    providers.push(item);
+  }
+  try {
+    const body = await api("/api/providers", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providers }),
+    });
+    state.providers = body.providers;
+    state.providersLoaded = true;
+    renderProviderTable();
+    renderProviderSelect();
+    setStatus("服务商配置已保存", "ok");
+  } catch (err) {
+    setStatus(`保存服务商失败:${err.message}`, "error");
+  }
+}
+
+// ---- AI 生成:常用提示词 ----
+
+async function loadGenPrompts() {
+  try {
+    const body = await api("/api/gen-prompts");
+    state.genPrompts = body.prompts || [];
+  } catch (err) {
+    setStatus(`读取常用提示词失败:${err.message}`, "error");
+    state.genPrompts = [];
+  }
+  state.genPromptsLoaded = true;
+  renderGenPromptPick();
+  renderGenPromptsList();
+}
+
+function renderGenPromptPick() {
+  const select = document.getElementById("gen-prompt-pick");
+  const options = [
+    el("option", "", state.genPrompts.length ? "选择一条填入…" : "(还没有常用提示词)"),
+  ];
+  for (const prompt of state.genPrompts) {
+    const option = el("option", "", prompt.length > 50 ? `${prompt.slice(0, 50)}…` : prompt);
+    option.value = prompt;
+    options.push(option);
+  }
+  select.replaceChildren(...options);
+}
+
+function renderGenPromptsList() {
+  const list = document.getElementById("gen-prompts-list");
+  list.replaceChildren(
+    ...state.genPrompts.map((prompt, index) => {
+      const row = el("li", "", prompt.length > 80 ? `${prompt.slice(0, 80)}…` : prompt);
+      const remove = el("button", "danger", "删除");
+      remove.type = "button";
+      remove.addEventListener("click", () => deleteGenPrompt(index));
+      row.append(" ", remove);
+      return row;
+    })
+  );
+}
+
+async function putGenPrompts() {
+  const body = await api("/api/gen-prompts", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompts: state.genPrompts }),
+  });
+  state.genPrompts = body.prompts || [];
+  renderGenPromptPick();
+  renderGenPromptsList();
+}
+
+async function saveCurrentPrompt() {
+  const prompt = document.getElementById("gen-prompt").value.trim();
+  if (!prompt) {
+    setStatus("提示词为空,没得可存", "error");
+    return;
+  }
+  if (state.genPrompts.includes(prompt)) {
+    setStatus("这条已经在常用提示词里");
+    return;
+  }
+  state.genPrompts = [...state.genPrompts, prompt];
+  try {
+    await putGenPrompts();
+    setStatus("已存为常用提示词", "ok");
+  } catch (err) {
+    setStatus(`保存失败:${err.message}`, "error");
+    await loadGenPrompts(); // 与服务端不一致时以服务端为准
+  }
+}
+
+async function deleteGenPrompt(index) {
+  state.genPrompts = state.genPrompts.filter((_, i) => i !== index);
+  try {
+    await putGenPrompts();
+  } catch (err) {
+    setStatus(`删除失败:${err.message}`, "error");
+    await loadGenPrompts();
+  }
+}
+
+// ---- AI 生成:参考图(图生图) ----
+
+async function loadRefImages() {
+  try {
+    const body = await api("/api/ref-images");
+    state.refImages = body.refs || [];
+  } catch (err) {
+    setStatus(`读取参考图失败:${err.message}`, "error");
+    state.refImages = [];
+  }
+  state.refImagesLoaded = true;
+  renderRefImages();
+}
+
+function renderRefImages() {
+  const list = document.getElementById("ref-list");
+  const hint = document.getElementById("ref-hint");
+  if (!state.refImages.length) {
+    list.replaceChildren();
+    hint.textContent = "还没有参考图;不选 = 纯文生图";
+    return;
+  }
+  hint.textContent = state.refSelected
+    ? `已选中:${state.refSelected}`
+    : "点「选用」选一张做裂变;不选 = 纯文生图";
+  list.replaceChildren(
+    ...state.refImages.map((ref) => {
+      const card = el("li", ref.name === state.refSelected ? "ref-card selected" : "ref-card");
+
+      const thumb = document.createElement("img");
+      thumb.className = "thumb";
+      thumb.src = ref.url;
+      thumb.alt = ref.name;
+      thumb.loading = "lazy";
+      thumb.addEventListener("click", () => openLightbox(ref.url, ref.name));
+      card.append(thumb);
+
+      card.append(el("p", "file-name", ref.name));
+      card.append(
+        el("p", "hint", `${(ref.bytes / 1024).toFixed(0)}KB` + (ref.width ? ` · ${ref.width}×${ref.height}` : ""))
+      );
+
+      const actions = el("p", "file-actions");
+      const pick = el("button", ref.name === state.refSelected ? "" : "primary", ref.name === state.refSelected ? "取消选用" : "选用");
+      pick.type = "button";
+      pick.addEventListener("click", () => {
+        state.refSelected = ref.name === state.refSelected ? null : ref.name;
+        renderRefImages();
+      });
+      const remove = el("button", "danger", "删除");
+      remove.type = "button";
+      remove.addEventListener("click", () => deleteRefImage(ref));
+      actions.append(pick, " ", remove);
+      card.append(actions);
+      return card;
+    })
+  );
+}
+
+async function uploadRefImage(file) {
+  if (!/\.(png|jpe?g)$/i.test(file.name)) {
+    setStatus(`参考图仅支持 jpg、png:${file.name}`, "error");
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    setStatus(`参考图不能超过 10MB:${file.name}`, "error");
+    return;
+  }
+  try {
+    const result = await api(`/api/ref-images?filename=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      body: file,
+    });
+    state.refSelected = result.name;  // 新上传的自动选中
+    await loadRefImages();
+    setStatus(`已上传参考图 ${result.name}`, "ok");
+  } catch (err) {
+    setStatus(`上传参考图失败:${err.message}`, "error");
+  }
+}
+
+async function deleteRefImage(ref) {
+  const ok = window.confirm(`删除参考图 ${ref.name}?`);
+  if (!ok) return;
+  try {
+    await api(ref.url, { method: "DELETE" });
+    if (state.refSelected === ref.name) state.refSelected = null;
+    setStatus(`已删除 ${ref.name}`, "ok");
+  } catch (err) {
+    setStatus(`删除失败:${err.message}`, "error");
+  }
+  await loadRefImages();
+}
+
+// ---- AI 生成 ----
+
+function renderGenRecord(record) {
+  const box = el("div", "gen-result");
+  if (record.status !== "ok") {
+    box.append(
+      el(
+        "p",
+        "hint",
+        `${record.file || record.prompt}: ${record.error || (record.problems || []).join("、") || "失败"}`
+      )
+    );
+    return box;
+  }
+  const thumb = document.createElement("img");
+  thumb.className = "thumb";
+  thumb.src = record.url;
+  thumb.alt = record.file;
+  thumb.addEventListener("click", () => openLightbox(record.url, record.prompt));
+  box.append(thumb);
+  box.append(
+    el("p", "hint", `${record.file} · ${(record.bytes / 1024 / 1024).toFixed(1)}MB · ${record.model}`)
+  );
+  const send = el("button", "", "送入上架");
+  send.type = "button";
+  send.addEventListener("click", () => sendToRun(record.file));
+  box.append(send);
+  return box;
+}
+
+async function doGenerate() {
+  const prompt = document.getElementById("gen-prompt").value.trim();
+  const providerName = document.getElementById("gen-provider").value;
+  const count = Math.max(1, Number(document.getElementById("gen-count").value) || 1);
+  const interval = Number(document.getElementById("gen-interval").value);
+  if (!prompt) {
+    setStatus("先写提示词", "error");
+    return;
+  }
+  if (!providerName) {
+    setStatus("先到「配置」页添加并启用一个生成服务商", "error");
+    return;
+  }
+
+  const button = document.getElementById("gen-submit");
+  const resultBox = document.getElementById("gen-result");
+  button.disabled = true;
+  resultBox.replaceChildren(el("p", "hint", `生成中,一般需要十几秒到一分钟(共 ${count} 张)…`));
+  setStatus("正在生成…", "busy");
+  try {
+    const data = await api("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: providerName,
+        prompt,
+        count,
+        interval,
+        size: document.getElementById("gen-size").value,
+        vary: document.getElementById("gen-vary").checked,
+        fullBleed: document.getElementById("gen-fullbleed").checked,
+        ...(state.refSelected ? { refImage: state.refSelected } : {}),
+      }),
+    });
+    const records = data.records || [data];
+    resultBox.replaceChildren(...records.map(renderGenRecord));
+    const okCount = records.filter((record) => record.status === "ok").length;
+    setStatus(`生成完成:成功 ${okCount}/${records.length} 张`, okCount ? "ok" : "error");
+    await loadFiles(true); // 图库同步出新图
+  } catch (err) {
+    resultBox.replaceChildren();
+    setStatus(`生成失败:${err.message}`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---- 平台登录(cn 站) ----
+
+async function loadLogin() {
+  const node = document.getElementById("login-status");
+  try {
+    const body = await api("/api/login");
+    if (!body.loggedIn) {
+      node.textContent = "未登录";
+      return;
+    }
+    const fmt = (iso) => (iso ? iso.replace("T", " ").slice(0, 19) : "未知");
+    node.textContent =
+      `已登录 · access 到期 ${fmt(body.accessExpiresAt)}` +
+      ` · refresh 到期 ${fmt(body.refreshExpiresAt)}`;
+  } catch (err) {
+    node.textContent = `读取失败:${err.message}`;
+  }
+}
+
+async function saveLogin() {
+  const raw = document.getElementById("login-json").value.trim();
+  if (!raw) {
+    setStatus("先粘贴 taojin_auth", "error");
+    return;
+  }
+  try {
+    await api("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tokenJson: raw }),
+    });
+    document.getElementById("login-json").value = "";
+    setStatus("登录成功", "ok");
+    loadLogin();
+  } catch (err) {
+    setStatus(`登录失败:${err.message}`, "error");
+  }
+}
+
+// ---- 图库 ----
+
+async function loadFiles(force = false) {
+  if (state.filesLoaded && !force) return;
+  try {
+    const body = await api("/api/gen-files");
+    state.files = body.files || [];
+  } catch (err) {
+    setStatus(`读取图库失败:${err.message}`, "error");
+    state.files = [];
+  }
+  state.filesLoaded = true;
+  renderFiles();
+}
+
+function renderFiles() {
+  const list = document.getElementById("files-list");
+  if (!state.files.length) {
+    list.replaceChildren(el("li", "hint", "还没有生成过图片,去「生成」页跑一张"));
+    return;
+  }
+  list.replaceChildren(
+    ...state.files.map((file) => {
+      const card = el("li", "file-card");
+
+      const thumb = document.createElement("img");
+      thumb.className = "thumb";
+      thumb.src = file.url;
+      thumb.alt = file.name;
+      thumb.loading = "lazy";
+      thumb.addEventListener("click", () => openLightbox(file.url, file.name));
+      card.append(thumb);
+
+      card.append(el("p", "file-name", file.name));
+      card.append(
+        el(
+          "p",
+          "hint",
+          `${file.date} · ${(file.bytes / 1024).toFixed(0)}KB` +
+            (file.width ? ` · ${file.width}×${file.height}` : "")
+        )
+      );
+
+      const actions = el("p", "file-actions");
+      const send = el("button", "", "送入上架");
+      send.type = "button";
+      send.addEventListener("click", () => sendToRun(file.name));
+      const remove = el("button", "danger", "删除");
+      remove.type = "button";
+      remove.addEventListener("click", () => deleteGenFile(file));
+      actions.append(send, " ", remove);
+      card.append(actions);
+      return card;
+    })
+  );
+}
+
+async function deleteGenFile(file) {
+  const ok = window.confirm(`删除 ${file.name}?\n文件在本机,删了不可恢复。`);
+  if (!ok) return;
+  try {
+    await api(`/api/gen-files/${file.date}/${file.name}`, { method: "DELETE" });
+    setStatus(`已删除 ${file.name}`, "ok");
+  } catch (err) {
+    setStatus(`删除失败:${err.message}`, "error");
+  }
+  await loadFiles(true);
+}
+
 // ---- 配置 ----
 
 async function loadConfig() {
@@ -432,6 +950,8 @@ async function loadConfig() {
   document.getElementById("cfg-blocked").value = state.config.title.blockedWords.join("\n");
   renderCategoryOptions();
   renderCategories();
+  loadProviders(); // 配置页的服务商表也要渲染,不依赖先进过「生成」页
+  loadLogin();     // 平台登录状态同理
 }
 
 function renderCategoryOptions() {
@@ -825,6 +1345,20 @@ function bind() {
   document.getElementById("apply-template").addEventListener("click", applyTemplate);
   document.getElementById("refresh-history").addEventListener("click", loadHistory);
   document.getElementById("theme").addEventListener("click", toggleTheme);
+  document.getElementById("gen-submit").addEventListener("click", doGenerate);
+  document.getElementById("gen-prompt-save").addEventListener("click", saveCurrentPrompt);
+  document.getElementById("ref-file").addEventListener("change", (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) uploadRefImage(file);
+    event.target.value = ""; // 同名文件也能重复触发 change
+  });
+  document.getElementById("gen-prompt-pick").addEventListener("change", (event) => {
+    if (event.target.value) document.getElementById("gen-prompt").value = event.target.value;
+  });
+  document.getElementById("files-refresh").addEventListener("click", () => loadFiles(true));
+  document.getElementById("add-provider").addEventListener("click", addProvider);
+  document.getElementById("save-providers").addEventListener("click", saveProviders);
+  document.getElementById("login-save").addEventListener("click", saveLogin);
 
   const lightbox = document.getElementById("lightbox");
   lightbox.addEventListener("click", closeLightbox);
