@@ -1,0 +1,438 @@
+"""三级生成流水线:run 状态、brainstorm、违禁词过滤、风格槽、量产执行。"""
+
+from __future__ import annotations
+
+import json
+from io import BytesIO
+from pathlib import Path
+
+import httpx
+import pytest
+from PIL import Image
+
+from temu_pod import gen_pipeline, image_gen
+from temu_pod.settings import ImageProvider
+
+
+def _provider() -> ImageProvider:
+    return ImageProvider(
+        name="agnes-25",
+        base_url="https://api.agnes-ai.cn/v1",
+        model="agnes-image-2.5-flash",
+        api_key="k",
+        chat_model="agnes-2.0-flash",
+    )
+
+
+def _png_1536() -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (1536, 1024), (10, 120, 60)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _ok_result(png: bytes = b"") -> image_gen.GenerateResult:
+    return image_gen.GenerateResult(True, png_bytes=png or _png_1536())
+
+
+def _make_run(tmp_path: Path, **overrides) -> dict:
+    run = gen_pipeline.create_run(tmp_path, "圣诞节,地垫", auto=False)
+    run.update(overrides)
+    return run
+
+
+# ---- run 状态文件 ----
+
+
+def test_run_lifecycle_and_resume(tmp_path):
+    run = gen_pipeline.create_run(tmp_path, "seed", auto=False)
+    assert run["stage"] == "themes"
+    loaded = gen_pipeline.load_run(tmp_path, run["runId"])
+    assert loaded["seed"] == "seed"
+
+    gen_pipeline.confirm_themes(
+        loaded, [{"name": "圣诞精灵", "prompt": "christmas gnomes"}]
+    )
+    gen_pipeline.save_run(tmp_path, loaded)  # 层间确认后落盘(路由层负责)
+    assert loaded["stage"] == "subjects"
+    assert loaded["themes"][0]["id"] == 1
+
+    gen_pipeline.confirm_subjects(
+        loaded,
+        [{"name": "抱礼物的地精", "prompt": "gnome holding gifts", "themeId": 1, "themeName": "圣诞精灵"}],
+    )
+    gen_pipeline.save_run(tmp_path, loaded)
+    assert loaded["stage"] == "mass"
+    assert loaded["subjects"][0]["master"] is False
+
+    # 层间中断:重新加载,状态还在
+    again = gen_pipeline.load_run(tmp_path, run["runId"])
+    assert again["subjects"][0]["name"] == "抱礼物的地精"
+
+    with pytest.raises(ValueError):
+        gen_pipeline.load_run(tmp_path, "../evil")
+
+
+# ---- Stage 1 ----
+
+
+def test_brainstorm_themes_parses_json(monkeypatch):
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        assert "POD" in messages[0]["content"]
+        return image_gen.ChatResult(True, '前言 [{"name": "雪地精灵", "prompt": "snow gnomes"}, {"name": "x", "prompt": ""}] 后记')
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    outcome = gen_pipeline.brainstorm_themes(_provider(), "圣诞节")
+    assert outcome["themes"] == [
+        {"name": "雪地精灵", "prompt": "snow gnomes", "promptCn": ""}
+    ]  # 缺 prompt 的被丢弃
+    assert outcome["error"] is None
+
+
+def test_brainstorm_themes_retry_then_give_up(monkeypatch):
+    calls = {"n": 0}
+
+    def flaky(provider, messages, images=None, timeout=60.0):
+        calls["n"] += 1
+        return image_gen.ChatResult(True, "不是 json")
+
+    monkeypatch.setattr(image_gen, "chat_completion", flaky)
+    outcome = gen_pipeline.brainstorm_themes(_provider(), "x")
+    assert outcome["themes"] == [] and outcome["error"]
+    assert calls["n"] == 2  # 解析失败重试一次再降级
+
+
+def test_brainstorm_themes_chat_failure_is_soft(monkeypatch):
+    monkeypatch.setattr(
+        image_gen, "chat_completion", lambda *a, **k: image_gen.ChatResult(False, error="网络错误")
+    )
+    outcome = gen_pipeline.brainstorm_themes(_provider(), "x")
+    assert outcome["themes"] == [] and outcome["error"] == "网络错误"
+
+
+# ---- Stage 2 ----
+
+
+def test_brainstorm_subjects_blocked_filter(monkeypatch):
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        return image_gen.ChatResult(
+            True,
+            '[{"name": "地精", "prompt": "cute gnome"},'
+            ' {"name": "迪士尼联名款", "prompt": "disney style pattern"},'
+            ' {"name": "普通雪花", "prompt": "snowflake, promo 促销"}]',
+        )
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    result = gen_pipeline.brainstorm_subjects(
+        _provider(), {"name": "圣诞", "prompt": "x"}, ("迪士尼", "促销")
+    )
+    assert [s["name"] for s in result["subjects"]] == ["地精"]
+    assert [r["name"] for r in result["rejected"]] == ["迪士尼联名款", "普通雪花"]
+    assert result["rejected"][0]["words"] == ["迪士尼"]
+
+
+def test_brainstorm_subjects_chat_failure_returns_error(monkeypatch):
+    monkeypatch.setattr(
+        image_gen, "chat_completion", lambda *a, **k: image_gen.ChatResult(False, error="429 限额")
+    )
+    result = gen_pipeline.brainstorm_subjects(_provider(), {"name": "t", "prompt": "p"}, ())
+    assert result["subjects"] == [] and result["error"] == "429 限额"
+
+
+# ---- 风格槽 ----
+
+
+def _run_with_subjects(tmp_path, master=False):
+    run = _make_run(tmp_path)
+    gen_pipeline.confirm_themes(run, [{"name": "圣诞精灵", "prompt": "gnomes"}])
+    gen_pipeline.confirm_subjects(
+        run,
+        [{"name": "地精", "prompt": "cute gnome", "themeId": 1, "themeName": "圣诞精灵", "master": master}],
+    )
+    return run
+
+
+def test_build_slots_from_llm(tmp_path, monkeypatch):
+    slots = [
+        {"style": s, "composition": image_gen.COMPOSITION_MODIFIERS[i], "color": image_gen.COLOR_MODIFIERS[i]}
+        for i, s in enumerate(image_gen.STYLE_MODIFIERS[:6])
+    ]
+
+    monkeypatch.setattr(
+        image_gen, "chat_completion", lambda *a, **k: image_gen.ChatResult(True, json.dumps(slots))
+    )
+    run = _run_with_subjects(tmp_path)
+    chosen = gen_pipeline.build_slots(_provider(), run)
+    assert chosen == slots
+    assert run["styleSlots"] == slots
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [{"style": "self-invented style", "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]}] * 6,
+        [{"style": image_gen.STYLE_MODIFIERS[0], "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]}] * 6,  # 画风重复
+        "not-json",
+    ],
+)
+def test_build_slots_falls_back_to_global(bad, tmp_path, monkeypatch):
+    payload = bad if isinstance(bad, str) else json.dumps(bad)
+    monkeypatch.setattr(image_gen, "chat_completion", lambda *a, **k: image_gen.ChatResult(True, payload))
+    run = _run_with_subjects(tmp_path)
+    chosen = gen_pipeline.build_slots(_provider(), run)
+    assert chosen == gen_pipeline.GLOBAL_SLOTS
+
+
+def test_slot_prompt_is_deterministic():
+    slot = gen_pipeline.GLOBAL_SLOTS[2]
+    a = gen_pipeline.slot_prompt("cute gnome", slot)
+    b = gen_pipeline.slot_prompt("cute gnome", slot)
+    assert a == b
+    assert a.startswith("cute gnome, ")
+    assert all(slot[k] in a for k in ("style", "composition", "color"))
+
+
+def test_slot_label_is_chinese():
+    label = gen_pipeline.slot_label(gen_pipeline.GLOBAL_SLOTS[0])
+    assert label == "水彩画风 · 满铺连续 · 暖红金"
+    # 全部内置槽都能出中文标签(映射与词库一一对应)
+    for slot in gen_pipeline.GLOBAL_SLOTS:
+        for key, labels in (
+            ("style", gen_pipeline.STYLE_LABELS),
+            ("composition", gen_pipeline.COMPOSITION_LABELS),
+            ("color", gen_pipeline.COLOR_LABELS),
+        ):
+            assert slot[key] in labels, (key, slot[key])
+
+
+def test_default_theme_cards_are_complete():
+    assert len(gen_pipeline.DEFAULT_THEME_CARDS) >= 4
+    for card in gen_pipeline.DEFAULT_THEME_CARDS:
+        assert card["name"] and card["prompt"] and card["promptCn"]
+
+
+def test_themes_and_subjects_carry_prompt_cn(monkeypatch):
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        if "差异化主题" in messages[0]["content"]:
+            payload = [{"name": "雪地精灵", "prompt": "snow gnomes", "promptCn": "雪地里的圣诞小精灵"}]
+        else:
+            payload = [{"name": "地精", "prompt": "cute gnome", "promptCn": "抱着礼物的圣诞地精"}]
+        return image_gen.ChatResult(True, json.dumps(payload))
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    provider = _provider()
+    outcome = gen_pipeline.brainstorm_themes(provider, "x")
+    assert outcome["themes"][0]["promptCn"] == "雪地里的圣诞小精灵"
+
+    subjects = gen_pipeline.brainstorm_subjects(
+        provider, {"name": "t", "prompt": "p"}, ()
+    )
+    assert subjects["subjects"][0]["promptCn"] == "抱着礼物的圣诞地精"
+
+
+# ---- Stage 3 ----
+
+
+def test_run_mass_happy_path_with_tags(tmp_path, monkeypatch):
+    run = _run_with_subjects(tmp_path)
+    run["styleSlots"] = gen_pipeline.GLOBAL_SLOTS
+
+    def gen(prompt, ref_b64=None):
+        return _ok_result()
+
+    saves = []
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: saves.append(1), interval_s=0, generate=gen)
+
+    subject = run["subjects"][0]
+    assert len(subject["slots"]) == 6
+    assert all(slot["status"] == "ok" for slot in subject["slots"].values())
+    assert run["stage"] == "done"
+    assert run["massSummary"] == {"ok": 6, "total": 6}
+    assert len(saves) == 7  # 6 张 + 最终一次
+
+    out_dir = next((tmp_path / "20261124").parent.glob("20*/*.png"), None) or next(tmp_path.glob("20*/*.png"))
+    records = json.loads((out_dir.parent / "manifest.json").read_text("utf-8"))
+    pipeline_records = [r for r in records if r.get("pipeline") == run["runId"]]
+    assert len(pipeline_records) == 6
+    for r in pipeline_records:
+        assert r["theme"] == "圣诞精灵"
+        assert r["subject"] == "地精"
+        assert 1 <= r["slot"] <= 6
+        assert r["status"] == "ok"
+
+
+def test_run_mass_single_failure_continues_and_resumes(tmp_path, monkeypatch):
+    run = _run_with_subjects(tmp_path)
+    run["styleSlots"] = gen_pipeline.GLOBAL_SLOTS
+    calls = {"n": 0}
+
+    def gen(prompt, ref_b64=None):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            return image_gen.GenerateResult(False, error="内容审核拒绝")
+        return _ok_result()
+
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=gen)
+    slots = run["subjects"][0]["slots"]
+    assert slots["2"]["status"] == "failed"
+    assert sum(1 for s in slots.values() if s["status"] == "ok") == 5
+    assert run["massSummary"] == {"ok": 5, "total": 6}
+
+    # 断点续跑:失败的槽重试,成功的 5 槽不再调用生成
+    calls["n"] = 0
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=gen)
+    assert calls["n"] == 1  # 只补跑第 2 槽
+    assert all(s["status"] == "ok" for s in run["subjects"][0]["slots"].values())
+
+
+def test_run_mass_master_mode_uses_reference(tmp_path):
+    run = _run_with_subjects(tmp_path, master=True)
+    run["styleSlots"] = gen_pipeline.GLOBAL_SLOTS
+    seen_refs: list = []
+
+    def gen(prompt, ref_b64=None):
+        seen_refs.append(ref_b64)
+        return _ok_result()
+
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=gen)
+    # 第 1 槽无参考;后 5 槽带参考(继承第 1 槽产物)
+    assert seen_refs[0] is None
+    assert all(ref for ref in seen_refs[1:])
+    assert len({ref for ref in seen_refs[1:]}) == 1  # 同一张定妆照
+
+    subject = run["subjects"][0]
+    records = json.loads(
+        (tmp_path / next(d.name for d in tmp_path.iterdir() if d.is_dir() and d.name[0].isdigit()) / "manifest.json").read_text("utf-8")
+    )
+    masters = [r for r in records if r.get("pipeline") == run["runId"] and r.get("slot") == 1]
+    assert masters and masters[0]["file"] == subject["slots"]["1"]["file"]
+
+    # 续跑时参考图从 _refs 复用,不重新生成第 1 槽
+    calls = {"n": 0}
+
+    def counting_gen(prompt, ref_b64=None):
+        calls["n"] += 1
+        return _ok_result()
+
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=counting_gen)
+    assert calls["n"] == 0  # 全部已完成,零调用
+
+
+# ---- 风格槽编辑与停止 ----
+
+
+def test_normalize_slots_input():
+    good = [
+        {"style": image_gen.STYLE_MODIFIERS[0], "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]}
+    ]
+    assert gen_pipeline.normalize_slots_input(good) == [
+        {"style": image_gen.STYLE_MODIFIERS[0], "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]}
+    ]
+    assert gen_pipeline.normalize_slots_input([]) is None
+    assert gen_pipeline.normalize_slots_input(good * 13) is None  # 超 12
+    bad = [{"style": "不存在的风", "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]}]
+    assert gen_pipeline.normalize_slots_input(bad) is None
+
+
+def test_run_mass_stops_on_flag(tmp_path):
+    run = _run_with_subjects(tmp_path)
+    run["styleSlots"] = gen_pipeline.GLOBAL_SLOTS
+    calls = {"n": 0}
+
+    def gen(prompt, ref_b64=None):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            run["stopRequested"] = True  # 模拟用户点了取消量产
+        return _ok_result()
+
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=gen)
+    assert calls["n"] == 3  # 第 3 张后置标志,没有继续
+    assert run["massRunning"] is False
+    assert run["stage"] == "mass"  # 停在中途,stage 不标 done,可续跑
+    assert run["massError"] == "已手动停止"
+    done = sum(1 for s in run["subjects"][0]["slots"].values() if s.get("status") == "ok")
+    assert done == 3
+
+    # 续跑:清掉停止标志后接着跑完
+    run.pop("stopRequested")
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=gen)
+    assert run["stage"] == "done"
+    assert all(s["status"] == "ok" for s in run["subjects"][0]["slots"].values())
+
+
+def test_style_example_name_and_prompt():
+    name = gen_pipeline.style_example_name(image_gen.STYLE_MODIFIERS[0])
+    assert name == "0-watercolor-painting-style.png"
+    assert "gnome" in gen_pipeline.style_example_prompt(image_gen.STYLE_MODIFIERS[0])
+
+
+# ---- 看图出主题(多模态) ----
+
+
+def test_chat_completion_sends_images(monkeypatch):
+    seen: dict = {}
+
+    def fake_post(url, headers, json, timeout):
+        seen.update(json=json)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr(image_gen.httpx, "post", fake_post)
+    result = image_gen.chat_completion(
+        _provider(), [{"role": "user", "content": "看图"}], images=["data:image/png;base64,QUJD"]
+    )
+    assert result.ok
+    content = seen["json"]["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "看图"}
+    assert content[1] == {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}
+
+
+def test_brainstorm_themes_with_reference(monkeypatch):
+    seen: dict = {}
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        seen["images"] = images
+        seen["prompt"] = messages[0]["content"]
+        return image_gen.ChatResult(True, '[{"name": "参考图主题", "prompt": "from ref", "promptCn": "由图而生"}]')
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    outcome = gen_pipeline.brainstorm_themes(_provider(), "", ref_b64="QUJD")
+    assert outcome["themes"][0]["name"] == "参考图主题"
+    assert seen["images"] == ["data:image/png;base64,QUJD"]
+    assert "参考上传图片" in seen["prompt"]
+
+
+def test_brainstorm_themes_without_reference_sends_no_images(monkeypatch):
+    seen: dict = {}
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        seen["images"] = images
+        return image_gen.ChatResult(True, '[{"name": "t", "prompt": "p", "promptCn": "c"}]')
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    gen_pipeline.brainstorm_themes(_provider(), "种子")
+    assert seen["images"] is None
+
+
+# ---- 纯 2D 平面硬约束 ----
+
+
+def test_slot_prompt_appends_flat_2d_modifier():
+    prompt = gen_pipeline.slot_prompt("cute gnome", gen_pipeline.GLOBAL_SLOTS[0])
+    assert prompt.endswith(image_gen.FLAT_2D_MODIFIER)
+    assert "no 3D render" in prompt
+
+
+def test_vary_prompt_appends_flat_2d_modifier():
+    import random as _random
+
+    varied = image_gen.vary_prompt("xmas tree", rng=_random.Random(1))
+    assert image_gen.FLAT_2D_MODIFIER in varied
+
+
+def test_style_example_prompt_is_flat_2d():
+    assert image_gen.FLAT_2D_MODIFIER in gen_pipeline.style_example_prompt(image_gen.STYLE_MODIFIERS[0])
+
+
+def test_llm_prompts_require_flat_2d():
+    assert "2D 平面" in gen_pipeline._THEME_PROMPT
+    assert "2D 平面" in gen_pipeline._SUBJECT_PROMPT
+    assert "2D 平面画风" in gen_pipeline._SLOT_PROMPT

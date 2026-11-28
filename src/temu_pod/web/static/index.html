@@ -14,6 +14,7 @@
     <nav>
       <button type="button" data-tab="run" class="active">上架</button>
       <button type="button" data-tab="gen">生成</button>
+      <button type="button" data-tab="pipeline">流水线</button>
       <button type="button" data-tab="files">图库</button>
       <button type="button" data-tab="config">配置</button>
       <button type="button" data-tab="history">历史</button>
@@ -55,56 +56,138 @@
     <!-- 生成 -->
     <section id="tab-gen" hidden>
       <div class="card">
+        <label class="block">提示词
+          <textarea id="gen-prompt" rows="3" placeholder="例如:snowman family with knitted scarves, watercolor style"></textarea>
+        </label>
+        <p class="hint"><span id="gen-charcount">0</span> 字 · 点下面的示例卡片一键填入(2D 平面约束会自动附加):</p>
+        <ul id="gen-examples" class="card-grid"></ul>
+
         <div class="row">
+          <label>模式
+            <select id="gen-mode">
+              <option value="txt">文生图</option>
+              <option value="img">图生图(用参考图)</option>
+            </select>
+          </label>
           <label>服务商
             <select id="gen-provider"></select>
           </label>
+          <label>清晰度
+            <select id="gen-tier">
+              <option value="1K">1K(快,省)</option>
+              <option value="2K">2K(精细)</option>
+            </select>
+          </label>
+          <label>比例
+            <select id="gen-ratio">
+              <option value="3:2">3:2(默认,横)</option>
+              <option value="1:1">1:1 方图</option>
+              <option value="4:3">4:3 横</option>
+              <option value="16:9">16:9 宽横</option>
+              <option value="21:9">21:9 超宽</option>
+              <option value="2:3">2:3 竖</option>
+              <option value="3:4">3:4 竖</option>
+              <option value="9:16">9:16 长竖</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
           <label>数量
             <input id="gen-count" type="number" min="1" value="1">
           </label>
-          <label>尺寸
-            <select id="gen-size">
-              <option value="1536x1024">1536×1024(默认)</option>
-              <option value="2496x1664">2496×1664(2K)</option>
-            </select>
-          </label>
           <label>间隔(秒)
             <input id="gen-interval" type="number" min="0" max="600" step="0.5" value="2">
-          </label>
-          <span class="hint" id="gen-provider-hint"></span>
-        </div>
-        <div class="row">
-          <label>常用提示词(选中即填入下面)
-            <select id="gen-prompt-pick"></select>
-          </label>
-        </div>
-        <div class="row">
-          <label>参考图(可选)
-            <input id="ref-file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
-          </label>
-          <span class="hint" id="ref-hint">上传后选中一张,模型按它做裂变;不选 = 纯文生图</span>
-        </div>
-        <ul id="ref-list" class="ref-list"></ul>
-        <label class="block">提示词(想要什么画面直说,模型自己会画背景)
-          <textarea id="gen-prompt" rows="3" placeholder="例如:snowman family with knitted scarves, watercolor style"></textarea>
-        </label>
-        <p class="row">
-          <label class="check">
-            <input id="gen-vary" type="checkbox" checked>
-            每张注入随机变体(画风/构图/色调岔开,推荐)
           </label>
           <label class="check">
             <input id="gen-fullbleed" type="checkbox">
             铺满画布强化
           </label>
-        </p>
+          <span class="hint" id="gen-provider-hint"></span>
+        </div>
+
+        <p class="hint">风格(单选;选具体画风则构图/色调随机岔开,选「随机变体」则三者全随机):</p>
+        <p id="gen-style-chips" class="chip-row"></p>
+
+        <div class="row">
+          <label>参考图(图生图模式下选用)
+            <input id="ref-file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+          </label>
+          <span class="hint" id="ref-hint">上传后选中一张,模型按它做裂变;不选 = 纯文生图</span>
+        </div>
+        <ul id="ref-list" class="ref-list"></ul>
+
         <p class="row">
           <button id="gen-submit" type="button" class="primary">生成</button>
           <button id="gen-prompt-save" type="button">存为常用</button>
-          <span class="hint">在「配置」页管理服务商和模型;常用提示词在下方维护,改动即保存。</span>
+          <label>常用
+            <select id="gen-prompt-pick"></select>
+          </label>
+          <span class="hint">成品自动进「图库」;服务商和模型在「配置」页管理。</span>
         </p>
         <ul id="gen-prompts-list" class="picked"></ul>
         <div id="gen-result"></div>
+      </div>
+    </section>
+
+    <!-- 流水线 -->
+    <section id="tab-pipeline" hidden>
+      <div class="card">
+        <h2>Stage 1 · 主题 brainstorm</h2>
+        <div class="row">
+          <label class="grow">方向种子
+            <input id="pl-seed" type="text" placeholder="例如:圣诞节,地垫和化妆包,美式乡村风">
+          </label>
+          <label>参考图(可选,看图出主题)
+            <select id="pl-ref"></select>
+          </label>
+          <label>数量
+            <input id="pl-count" type="number" min="1" max="20" value="8">
+          </label>
+          <label class="check">
+            <input id="pl-auto" type="checkbox">
+            全自动(跳过层间确认)
+          </label>
+          <button id="pl-start" type="button" class="primary">开始</button>
+        </div>
+        <p class="hint">也可以从常用提示词选:<select id="pl-seed-pick"></select>(在「生成」页维护)</p>
+        <p class="hint">点卡片选中/取消(默认全选);也可加自定义卡片,或从下方默认卡片点选加入。</p>
+        <ul id="pl-themes" class="card-grid"></ul>
+        <p id="pl-defaults" class="pl-defaults"></p>
+        <p>
+          <button id="pl-theme-custom" type="button">添加自定义主题</button>
+          <button id="pl-themes-confirm" type="button" class="primary" hidden>确认主题,进入主体展开</button>
+        </p>
+      </div>
+
+      <div class="card" id="pl-subjects-card" hidden>
+        <h2>Stage 2 · 主体展开</h2>
+        <p class="hint">主体已按 LLM 推荐自动预填(进入本层时逐主题 brainstorm),点卡片选中/取消(默认全选),可加自定义主体;不满意可「重新展开」。定妆照 = 第 1 槽作基准图,后 5 槽继承角色。</p>
+        <div id="pl-subjects"></div>
+        <p>
+          <button id="pl-subjects-confirm" type="button" class="primary" hidden>确认主体,生成风格槽</button>
+        </p>
+      </div>
+
+      <div class="card" id="pl-mass-card" hidden>
+        <h2>Stage 3 · 量产</h2>
+        <ul id="pl-slots"></ul>
+        <p id="pl-slot-actions">
+          <button id="pl-slots-save" type="button" hidden>保存风格槽</button>
+          <button id="pl-slot-gallery-toggle" type="button">从画风画廊添加</button>
+          <span id="pl-slot-custom">
+            <select id="pl-slot-style"></select>
+            <select id="pl-slot-comp"></select>
+            <select id="pl-slot-color"></select>
+            <button id="pl-slot-custom-add" type="button">添加自定义槽</button>
+          </span>
+        </p>
+        <ul id="pl-slot-gallery" class="card-grid" hidden></ul>
+        <p>
+          <button id="pl-mass-start" type="button" class="primary" hidden>开始量产</button>
+          <button id="pl-mass-stop" type="button" class="danger" hidden>取消量产</button>
+          <span id="pl-mass-status" class="hint"></span>
+        </p>
+        <div id="pl-progress"></div>
       </div>
     </section>
 
@@ -112,8 +195,10 @@
     <section id="tab-files" hidden>
       <p>
         <button id="files-refresh" type="button">刷新</button>
+        <button id="files-group" type="button">按主题分组</button>
         <span class="hint">生成产物都存在本机;「送入上架」后直接到「上架」页开始即可。</span>
       </p>
+      <div id="files-groups"></div>
       <ul id="files-list" class="file-grid"></ul>
     </section>
 

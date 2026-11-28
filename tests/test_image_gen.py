@@ -276,9 +276,11 @@ def test_vary_prompt_injects_modifiers():
     rng = _random.Random(42)
     varied = image_gen.vary_prompt("christmas gnomes", rng=rng)
     assert varied.startswith("christmas gnomes, ")
-    # 注入了风格/构图/色调三个修饰段
+    # 注入了风格/构图/色调三个修饰段 + 纯 2D 硬约束后缀
     injected = varied[len("christmas gnomes, "):]
-    assert len([p for p in injected.split(", ")]) == 3
+    parts = [p for p in injected.split(", ")]
+    assert len(parts) == 3 + len(image_gen.FLAT_2D_MODIFIER.split(", "))
+    assert image_gen.FLAT_2D_MODIFIER in varied
 
 
 def test_vary_prompt_differs_across_calls():
@@ -426,3 +428,60 @@ def test_agnes_txt2img_has_no_extra_body(monkeypatch):
     assert gen.generate("plain").ok
     assert "extra_body" not in seen["json"]
     assert seen["json"]["return_base64"] is True
+
+
+# ---- 比例与档位(image-2 式核心能力) ----
+
+
+def test_agnes_ratio_payload_and_sizes(monkeypatch):
+    seen: dict = {}
+
+    def fake_post(url, headers, json, timeout):
+        seen.update(json=json)
+        return _b64_result(_png_bytes())
+
+    monkeypatch.setattr(image_gen.httpx, "post", fake_post)
+    gen = image_gen.make_generator(_agnes("agnes-image-2.5-flash"), "1K", "16:9")
+    assert gen.expected_size == (1312, 736)  # 文档 1K 16:9 尺寸表
+    assert gen.generate("x").ok
+    assert seen["json"]["size"] == "1K"
+    assert seen["json"]["ratio"] == "16:9"
+
+    gen2k = image_gen.make_generator(_agnes("agnes-image-2.5-flash"), "2K", "16:9")
+    assert gen2k.expected_size == (2624, 1472)  # 2K 翻倍
+    portrait = image_gen.make_generator(_agnes("agnes-image-2.5-flash"), "1K", "9:16")
+    assert portrait.expected_size == (736, 1312)
+
+
+def test_agnes_1k_3x2_keeps_legacy_deliver():
+    gen = image_gen.make_generator(_agnes("agnes-image-2.5-flash"), "1K", "3:2")
+    assert gen._raw_size == (1248, 832)
+    assert gen.expected_size == (1536, 1024)  # 老约定不动
+
+
+def test_agnes_rejects_bad_ratio():
+    import pytest
+
+    with pytest.raises(ValueError):
+        image_gen.make_generator(_agnes("agnes-image-2.5-flash"), "1K", "5:4")
+
+
+def test_openai_ratio_mapping():
+    square = image_gen.make_generator(ImageProvider(name="openai", api_key="k"), "1K", "1:1")
+    assert square.expected_size == (1024, 1024)
+    tall = image_gen.make_generator(ImageProvider(name="openai", api_key="k"), "1K", "2:3")
+    assert tall.expected_size == (1024, 1536)
+
+    import pytest
+
+    with pytest.raises(ValueError, match="1:1 / 3:2 / 2:3"):
+        image_gen.make_generator(ImageProvider(name="openai", api_key="k"), "1K", "16:9")
+
+
+def test_vary_prompt_fixed_style():
+    import random as _random
+
+    varied = image_gen.vary_prompt(
+        "xmas tree", rng=_random.Random(1), style=image_gen.STYLE_MODIFIERS[0]
+    )
+    assert image_gen.STYLE_MODIFIERS[0] in varied

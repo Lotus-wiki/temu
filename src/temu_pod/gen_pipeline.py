@@ -1,0 +1,554 @@
+"""三级图案生成流水线:主题 brainstorm -> 主体展开 -> 6 风格槽量产。
+
+设计见 openspec/changes/add-gen-pipeline/design.md。要点:
+- 一次运行 = data/gen_pipeline/<runId>.json,层间确认就是改文件里对应段,断点续跑
+- 主题库是持久资产(settings.db),run 只引用主题内容快照(改名不脏历史标签)
+- 风格槽固定 6 个(画风/构图/色调三元组),LLM 按主题配、失败用内置兜底
+- 定妆照主体:第 1 槽产物复制进 _refs 作参考,后 5 槽走图生图
+- 量产逐张容错,manifest 记录带 theme/subject/slot/master 标签
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import shutil
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+from temu_pod import image_gen
+from temu_pod.settings import ImageProvider
+
+SLOT_COUNT = 6
+
+# 内置兜底 6 槽(成员全部取自 image_gen 词库,保证质检/复现语义一致)
+GLOBAL_SLOTS: list[dict[str, str]] = [
+    {"style": "watercolor painting style", "composition": "dense allover repeating layout", "color": "warm red and gold color palette"},
+    {"style": "flat vector illustration with clean shapes", "composition": "single large central motif with small accents", "color": "cool blue and silver color palette"},
+    {"style": "hand-drawn doodle style with ink outlines", "composition": "scattered playful arrangement across the whole canvas", "color": "soft pastel color palette"},
+    {"style": "vintage retro poster style with screen print texture", "composition": "elements arranged in a border around the edges", "color": "muted earthy vintage color palette"},
+    {"style": "embroidery stitch texture style", "composition": "symmetrical balanced composition", "color": "high contrast festive color palette"},
+    {"style": "block print linocut style", "composition": "diagonal dynamic composition", "color": "candy bright cheerful color palette"},
+]
+
+_PICK_MEMBER = {
+    "style": image_gen.STYLE_MODIFIERS,
+    "composition": image_gen.COMPOSITION_MODIFIERS,
+    "color": image_gen.COLOR_MODIFIERS,
+}
+
+# 词库的中文映射:卡片/槽位展示用,键必须和 image_gen 词库一一对应
+STYLE_LABELS = {
+    "watercolor painting style": "水彩",
+    "flat vector illustration with clean shapes": "扁平矢量",
+    "hand-drawn doodle style with ink outlines": "手绘涂鸦",
+    "vintage retro poster style with screen print texture": "复古丝网印",
+    "cozy storybook illustration style": "温暖绘本",
+    "embroidery stitch texture style": "刺绣纹理",
+    "risograph print style with grainy texture": "Riso 印刷",
+    "paper cut-out collage style": "剪纸拼贴",
+    "block print linocut style": "木刻版画",
+}
+
+COMPOSITION_LABELS = {
+    "dense allover repeating layout": "满铺连续",
+    "elements arranged in a border around the edges": "边缘环绕",
+    "single large central motif with small accents": "单主体居中",
+    "scattered playful arrangement across the whole canvas": "散点分布",
+    "symmetrical balanced composition": "对称平衡",
+    "diagonal dynamic composition": "对角动势",
+}
+
+COLOR_LABELS = {
+    "warm red and gold color palette": "暖红金",
+    "cool blue and silver color palette": "冷蓝银",
+    "soft pastel color palette": "柔和粉彩",
+    "high contrast festive color palette": "高对比节日",
+    "muted earthy vintage color palette": "泥土复古",
+    "candy bright cheerful color palette": "糖果亮色",
+}
+
+
+def slot_label(slot: dict[str, str]) -> str:
+    """风格槽的中文展示名,如「水彩画风 · 满铺连续 · 暖红金」。"""
+    return " · ".join(
+        [
+            f"{STYLE_LABELS.get(slot['style'], slot['style'])}画风",
+            COMPOSITION_LABELS.get(slot["composition"], slot["composition"]),
+            COLOR_LABELS.get(slot["color"], slot["color"]),
+        ]
+    )
+
+
+# 内置默认主题卡片:不 brainstorm 也能直接点选,或当手写参照
+DEFAULT_THEME_CARDS: list[dict[str, str]] = [
+    {"name": "圣诞红绿经典", "prompt": "classic red and green christmas pattern with ornaments, pine branches and ribbons", "promptCn": "经典红绿配色, ornaments/松枝/丝带"},
+    {"name": "雪夜村庄", "prompt": "cozy snowy village at night with warm glowing windows and falling snowflakes", "promptCn": "雪夜村庄,暖黄灯火窗 + 落雪"},
+    {"name": "复古圣诞卡车", "prompt": "red vintage truck carrying a christmas tree on a snowy forest road", "promptCn": "红色复古卡车驮圣诞树"},
+    {"name": "水牛格纹", "prompt": "buffalo check plaid pattern with small festive accents like pine trees and stars", "promptCn": "水牛格纹底 + 松树星星点缀"},
+    {"name": "姜饼厨房", "prompt": "gingerbread man and candy canes in a cozy christmas kitchen scene", "promptCn": "姜饼人与糖果杖的温馨厨房"},
+    {"name": "北欧极简冬景", "prompt": "minimalist nordic winter scene with simple pine trees and soft geometric snow", "promptCn": "北欧极简,几何雪与简笔松树"},
+]
+
+STAGE_THEMES = "themes"
+STAGE_SUBJECTS = "subjects"
+STAGE_MASS = "mass"
+STAGE_DONE = "done"
+
+
+# ---------------------------------------------------------------------------
+# run 状态文件
+# ---------------------------------------------------------------------------
+
+def runs_root(base: Path) -> Path:
+    path = base / "gen_pipeline"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def new_run_id() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:6]
+
+
+def save_run(root: Path, run: dict) -> None:
+    path = runs_root(root) / f"{run['runId']}.json"
+    payload = json.dumps(run, ensure_ascii=False, indent=2)
+    # 量产线程逐张落盘、前端同时轮询读取;直接 write_text 会把文件截断成
+    # 空文件让读者撞上,所以写临时文件再原子替换。Windows 上读者开着句柄时
+    # replace 会拒绝访问,多等几次;绝不退回直写(直写 = 截断窗口)。
+    for attempt in range(25):
+        tmp = path.with_name(f"{path.name}.{attempt % 2}.tmp")
+        try:
+            tmp.write_text(payload, "utf-8")
+            tmp.replace(path)
+            return
+        except OSError:
+            time.sleep(0.04 + attempt * 0.02)
+    raise OSError(f"run 状态落盘失败:{path}")
+
+
+def load_run(root: Path, run_id: str) -> dict:
+    if not re.fullmatch(r"[\w-]+", run_id or ""):
+        raise ValueError("runId 不合法")
+    path = runs_root(root) / f"{run_id}.json"
+    if not path.is_file():
+        raise ValueError(f"找不到 run {run_id}")
+    # 与写入方的原子替换之间仍可能撞上替换失败的旧文件/空读,读者端再容错重试
+    last_error: Exception | None = None
+    for _ in range(10):
+        try:
+            return json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError) as exc:
+            last_error = exc
+            time.sleep(0.08)
+    raise ValueError(f"run 状态读取失败:{last_error}")
+
+
+def create_run(root: Path, seed: str, auto: bool) -> dict:
+    run = {
+        "runId": new_run_id(),
+        "seed": seed,
+        "auto": auto,
+        "stage": STAGE_THEMES,
+        "proposedThemes": [],   # brainstorm 出来、待确认
+        "themes": [],           # 已确认(含用户手改)
+        "proposedSubjects": {},  # themeId -> 待确认主体列表
+        "subjects": [],         # 已确认主体
+        "styleSlots": None,     # 确认主体后生成
+        "massRunning": False,
+        "massSummary": None,
+        "defaultThemeCards": [dict(card) for card in DEFAULT_THEME_CARDS],
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    save_run(root, run)
+    return run
+
+
+# ---------------------------------------------------------------------------
+# Stage 1:主题 brainstorm
+# ---------------------------------------------------------------------------
+
+_THEME_PROMPT = """你是跨境电商 POD(按需印制)印花图案设计师,面向欧美市场设计地垫/化妆包图案主题。
+方向:{seed}
+给出 {count} 个差异化主题,要求:避开一切知名 IP/品牌/卡通形象;所有图案必须 2D 平面效果,
+严禁 3D 渲染/浮雕/立体/写实光影类描述;每个主题一句话英文生图方向。
+只输出 JSON 数组,每项 {{"name": 中文主题名, "prompt": 英文生图方向, "promptCn": 用中文一句话描述画面}}。
+不要输出任何其他文字。"""
+
+
+def _next_theme_id(run: dict) -> int:
+    ids = [t["id"] for t in run["themes"]] + [t["id"] for t in run.get("proposedThemes", [])]
+    return (max(ids) if ids else 0) + 1
+
+
+def _next_subject_id(run: dict) -> int:
+    ids = [s["id"] for s in run["subjects"]]
+    return (max(ids) if ids else 0) + 1
+
+
+_THEME_REF_PROMPT = """参考上传图片的画面内容与风格,为跨境电商 POD 印花(地垫/化妆包,欧美市场)设计 {count} 个可延展的图案主题。
+要求:避开一切知名 IP/品牌/卡通形象;每个主题给中文名、一句英文生图方向、一句中文画面描述。
+只输出 JSON 数组,每项 {{"name": 中文主题名, "prompt": 英文生图方向, "promptCn": 中文画面描述}}。
+附加方向(可忽略):{seed}"""
+
+
+def brainstorm_themes(
+    provider: ImageProvider, seed: str, count: int = 8, ref_b64: str | None = None
+) -> dict:
+    """返回 {"themes": [...], "error": None | 最后一次失败原因}。
+
+    带 ref_b64 时变成「看图出主题」:图片随 prompt 一起给多模态模型。
+    brainstorm 失败(网络/解析)不硬失败,但原因必须带出来给页面,免得
+    沉默成「brainstorm 出来 0 个主题」。
+    """
+    if ref_b64:
+        messages = [
+            {
+                "role": "user",
+                "content": _THEME_REF_PROMPT.format(count=count, seed=seed.strip() or "无"),
+            }
+        ]
+        images = [f"data:image/png;base64,{ref_b64}"]
+    else:
+        messages = [
+            {
+                "role": "user",
+                "content": _THEME_PROMPT.format(seed=seed.strip(), count=count),
+            }
+        ]
+        images = None
+    last_error = "模型没有返回可用的主题列表"
+    for _ in range(2):  # 解析失败重试一次
+        result = image_gen.chat_completion(provider, messages, images=images)
+        if not result.ok:
+            last_error = result.error
+            continue
+        data = image_gen.extract_json(result.content)
+        themes = _normalize_themes(data)
+        if themes:
+            return {"themes": themes, "error": None}
+        last_error = "模型输出解析不出主题 JSON"
+    return {"themes": [], "error": last_error}
+
+
+def _normalize_themes(data: Any) -> list[dict[str, str]]:
+    if not isinstance(data, list):
+        return []
+    themes = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if name and prompt:
+            themes.append(
+                {"name": name, "prompt": prompt, "promptCn": str(item.get("promptCn") or "").strip()}
+            )
+    return themes[:20]
+
+
+def confirm_themes(run: dict, themes: list[dict]) -> None:
+    """用户增删改/点选后的主题列表落定;清空 proposed,进入主体阶段。"""
+    normalized = []
+    for item in themes:
+        name = str(item.get("name") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if name and prompt:
+            normalized.append(
+                {"name": name, "prompt": prompt, "promptCn": str(item.get("promptCn") or "").strip()}
+            )
+    run["themes"] = [
+        {**theme, "id": index + 1} for index, theme in enumerate(normalized)
+    ]
+    run["proposedThemes"] = []
+    run["stage"] = STAGE_SUBJECTS
+
+
+# ---------------------------------------------------------------------------
+# Stage 2:主体展开 + 违禁词过滤
+# ---------------------------------------------------------------------------
+
+_SUBJECT_PROMPT = """图案主题:{name}({prompt})
+展开成 5-6 个具体印花主体(如角色/场景/纹样),要求:
+避开知名 IP/品牌/卡通形象;所有主体必须 2D 平面效果,英文提示词里严禁 3D/浮雕/立体/写实渲染类词;
+每个主体给中文名和一段可直接用于 AI 文生图的英文提示词
+(说清主体、场景、风格,一句即可)。
+只输出 JSON 数组,每项 {{"name": 中文主体名, "prompt": 英文生图提示词, "promptCn": 用中文一句话描述画面}}。
+不要输出其他文字。"""
+
+
+def _hit_blocked(text: str, blocked_words: tuple[str, ...] | list[str]) -> list[str]:
+    lowered = text.lower()
+    return [w for w in blocked_words if w and w.lower() in lowered]
+
+
+def brainstorm_subjects(
+    provider: ImageProvider, theme: dict, blocked_words: tuple[str, ...]
+) -> dict:
+    """返回 {"subjects": [...], "rejected": [{"name":..., "words":[...]}]}。
+
+    chat 失败返回 {"subjects": [], "rejected": [], "error": ...}。
+    """
+    messages = [
+        {
+            "role": "user",
+            "content": _SUBJECT_PROMPT.format(name=theme["name"], prompt=theme["prompt"]),
+        }
+    ]
+    result = image_gen.chat_completion(provider, messages)
+    if not result.ok:
+        return {"subjects": [], "rejected": [], "error": result.error}
+    data = image_gen.extract_json(result.content)
+    items = data if isinstance(data, list) else []
+    kept, rejected = [], []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if not name or not prompt:
+            continue
+        hits = _hit_blocked(name, blocked_words) + _hit_blocked(prompt, blocked_words)
+        if hits:
+            rejected.append({"name": name, "words": sorted(set(hits))})
+        else:
+            kept.append(
+                {"name": name, "prompt": prompt, "promptCn": str(item.get("promptCn") or "").strip()}
+            )
+    return {"subjects": kept[:8], "rejected": rejected}
+
+
+def confirm_subjects(run: dict, subjects: list[dict]) -> None:
+    """落定主体(含用户增删改与每主体的定妆照开关),随后生成风格槽。"""
+    normalized = []
+    for item in subjects:
+        name = str(item.get("name") or "").strip()
+        prompt = str(item.get("prompt") or "").strip()
+        if not name or not prompt:
+            continue
+        normalized.append(
+            {
+                "name": name,
+                "prompt": prompt,
+                "promptCn": str(item.get("promptCn") or "").strip(),
+                "themeId": int(item.get("themeId") or 0),
+                "themeName": str(item.get("themeName") or ""),
+                "master": bool(item.get("master")),
+                "slots": {},
+            }
+        )
+    run["subjects"] = [
+        {**s, "id": index + 1} for index, s in enumerate(normalized)
+    ]
+    run["proposedSubjects"] = {}
+    run["stage"] = STAGE_MASS
+
+
+# ---------------------------------------------------------------------------
+# 风格槽:LLM 按主题配,失败/不合规用内置兜底
+# ---------------------------------------------------------------------------
+
+_SLOT_PROMPT = """为主题组:{themes} 的 POD 印花图案配 {count} 个风格槽。
+每个槽 = {{"style": 画风, "composition": 构图, "color": 色调}};
+三个字段的值必须从下面列表里挑(不要自造):
+style 候选:{styles}
+composition 候选:{compositions}
+color 候选:{colors}
+6 个槽的画风必须互不相同;全部必须是 2D 平面画风,不要选会产生 3D/浮雕/立体效果的描述。
+只输出 JSON 数组,不要其他文字。"""
+
+
+def build_slots(provider: ImageProvider, run: dict) -> list[dict[str, str]]:
+    names = "、".join(t["name"] for t in run["themes"]) or run.get("seed", "")
+    messages = [
+        {
+            "role": "user",
+            "content": _SLOT_PROMPT.format(
+                themes=names,
+                count=SLOT_COUNT,
+                styles="; ".join(image_gen.STYLE_MODIFIERS),
+                compositions="; ".join(image_gen.COMPOSITION_MODIFIERS),
+                colors="; ".join(image_gen.COLOR_MODIFIERS),
+            ),
+        }
+    ]
+    slots: list[dict[str, str]] | None = None
+    result = image_gen.chat_completion(provider, messages)
+    if result.ok:
+        slots = _normalize_slots(image_gen.extract_json(result.content))
+    if slots is None:
+        slots = [dict(slot) for slot in GLOBAL_SLOTS]
+    run["styleSlots"] = slots
+    return slots
+
+
+def _normalize_slots(data: Any) -> list[dict[str, str]] | None:
+    """LLM 配槽:成员必须在内置词库内、style 互不相同、恰好 6 个,否则 None 走兜底。"""
+    if not isinstance(data, list) or len(data) < SLOT_COUNT:
+        return None
+    seen_styles: set[str] = set()
+    slots = []
+    for item in data[:SLOT_COUNT]:
+        if not isinstance(item, dict):
+            return None
+        slot = {}
+        for key in ("style", "composition", "color"):
+            value = str(item.get(key) or "")
+            if value not in _PICK_MEMBER[key]:
+                return None  # 成员越库:整体判失败,兜底更稳
+            slot[key] = value
+        if slot["style"] in seen_styles:
+            return None
+        seen_styles.add(slot["style"])
+        slots.append(slot)
+    return slots
+
+
+def slot_prompt(subject_prompt: str, slot: dict[str, str]) -> str:
+    return (
+        f"{subject_prompt.strip()}, {slot['style']}, "
+        f"{slot['composition']}, {slot['color']}, {image_gen.FLAT_2D_MODIFIER}"
+    )
+
+
+def normalize_slots_input(data: object) -> list[dict[str, str]] | None:
+    """前端保存风格槽:成员必须在内置词库内,1-12 个,否则 None(拒绝)。"""
+    if not isinstance(data, list) or not (1 <= len(data) <= 12):
+        return None
+    out: list[dict[str, str]] = []
+    for item in data:
+        if not isinstance(item, dict):
+            return None
+        slot: dict[str, str] = {}
+        for key in ("style", "composition", "color"):
+            value = str(item.get(key) or "")
+            if value not in _PICK_MEMBER[key]:
+                return None
+            slot[key] = value
+        out.append(slot)
+    return out
+
+
+def style_example_name(style: str) -> str:
+    """示例图文件名:词库序号 + slug,如 0-watercolor-painting-style.png。"""
+    index = image_gen.STYLE_MODIFIERS.index(style)
+    return f"{index}-{image_gen.slugify(style, 'style')}.png"
+
+
+def style_example_prompt(style: str) -> str:
+    return (
+        "cute christmas gnome holding gifts, " + style +
+        ", single centered motif on a clean solid background, " + image_gen.FLAT_2D_MODIFIER
+    )
+
+
+# ---------------------------------------------------------------------------
+# Stage 3:量产执行
+# ---------------------------------------------------------------------------
+
+def run_mass(
+    gen_root: Path,
+    provider: ImageProvider,
+    run: dict,
+    save: Callable[[dict], None],
+    interval_s: float = image_gen.REQUEST_INTERVAL,
+    generate: Callable[..., image_gen.GenerateResult] | None = None,
+) -> dict:
+    """逐主体逐槽量产。generate 可注入(stub 测试);默认走真实图像接口。
+
+    断点续跑:slots 里已有 status=ok 的槽直接跳过;run["stopRequested"] 置位
+    时收尾退出(取消量产),已完成的槽保留。
+    """
+    generate = generate or image_gen.make_generator(provider).generate
+    generator = image_gen.make_generator(provider)
+    out_dir = image_gen.output_dir(gen_root)
+    refs_dir = gen_root / "_refs"
+    slots = run.get("styleSlots") or []
+
+    for subject in run["subjects"]:
+        if run.get("stopRequested"):
+            break
+        slots_state = subject.setdefault("slots", {})
+        ref_b64: str | None = None
+        if subject.get("master") and "1" in slots_state and slots_state["1"].get("status") == "ok":
+            ref_b64 = _master_ref_b64(gen_root, run, subject)
+        for index, slot in enumerate(slots, 1):
+            if run.get("stopRequested"):
+                break
+            key = str(index)
+            if slots_state.get(key, {}).get("status") == "ok":
+                continue  # 断点续跑:已完成的槽不重做
+            prompt = slot_prompt(subject["prompt"], slot)
+            result = generate(prompt, ref_b64) if ref_b64 and index > 1 else generate(prompt)
+            record: dict[str, Any] = {
+                "pipeline": run["runId"],
+                "theme": subject.get("themeName", ""),
+                "subject": subject["name"],
+                "slot": index,
+                "prompt": prompt,
+                "provider": provider.name,
+                "model": provider.model,
+                "size": generator.size,
+                "createdAt": datetime.now(timezone.utc).isoformat(),
+                "attempts": result.attempts,
+            }
+            if not result.ok:
+                record.update(status="failed", error=result.error)
+                slots_state[key] = {"status": "failed", "error": result.error}
+            else:
+                problems = image_gen.check_image(result.png_bytes, generator.expected_size)
+                if problems:
+                    record.update(status="rejected", problems=problems)
+                    slots_state[key] = {"status": "rejected", "problems": problems}
+                else:
+                    path = out_dir / image_gen.new_file_name(
+                        out_dir.name, image_gen.next_index(out_dir)
+                    )
+                    path.write_bytes(result.png_bytes)
+                    record.update(
+                        status="ok",
+                        file=path.name,
+                        url=f"/api/gen-files/{out_dir.name}/{path.name}",
+                        bytes=len(result.png_bytes),
+                    )
+                    slots_state[key] = {"status": "ok", "file": path.name}
+                    if subject.get("master") and index == 1:
+                        # 定妆照:第 1 槽产物转参考图,后 5 槽继承
+                        ref_b64 = _promote_master(gen_root, refs_dir, run, subject, path)
+            image_gen.append_manifest(out_dir, record)
+            save(run)  # 每张落盘一次,中断不丢进度
+            time.sleep(interval_s)
+
+    total = len(run["subjects"]) * len(slots)
+    done = sum(
+        1 for s in run["subjects"] for slot in s["slots"].values() if slot.get("status") == "ok"
+    )
+    run["massRunning"] = False
+    run["stage"] = STAGE_DONE if not run.get("stopRequested") else STAGE_MASS
+    run["massSummary"] = {"ok": done, "total": total}
+    if run.get("stopRequested"):
+        run["massError"] = "已手动停止"
+    save(run)
+    return run
+
+
+def _promote_master(
+    gen_root: Path, refs_dir: Path, run: dict, subject: dict, path: Path
+) -> str:
+    refs_dir.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^0-9A-Za-z]+", "-", f"{run['runId']}-s{subject['id']}").strip("-")
+    ref_path = refs_dir / f"{safe[:60]}.png"
+    shutil.copy2(path, ref_path)
+    return base64.b64encode(ref_path.read_bytes()).decode()
+
+
+def _master_ref_b64(gen_root: Path, run: dict, subject: dict) -> str | None:
+    safe = re.sub(r"[^0-9A-Za-z]+", "-", f"{run['runId']}-s{subject['id']}").strip("-")
+    ref_path = gen_root / "_refs" / f"{safe[:60]}.png"
+    if ref_path.is_file():
+        return base64.b64encode(ref_path.read_bytes()).decode()
+    return None

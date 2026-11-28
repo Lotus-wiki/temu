@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, replace
@@ -23,13 +24,13 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import httpx
 
-from temu_pod import image_gen
+from temu_pod import gen_pipeline, image_gen
 from temu_pod.cn_client import CnError
 from temu_pod.config import PUBLIC_ASSET_BASE_URL, data_dir
 from temu_pod.gallery import ALLOWED_SUFFIXES
 from temu_pod.models import MockupImage, tokens_from_browser_json
 from temu_pod.pipeline import PublishUncertain, publish_and_wait, sync_job
-from temu_pod.settings import AppConfig, ImageProvider, validate_config
+from temu_pod.settings import AppConfig, GenTheme, ImageProvider, validate_config
 from temu_pod.tasks import (
     PHASE_FAILED,
     PHASE_PUBLISHING,
@@ -70,6 +71,8 @@ class ServerContext:
     gen_dir: Path | None = None
     # cn 站 token 存储(Store);None 表示本上下文不支持网页登录
     token_store: Any = None
+    # 流水线 run 状态根目录;None 用默认 data/gen_pipeline
+    pipeline_dir: Path | None = None
     client_factory: Callable[[], Any] | None = None
     # 发布后的轮询间隔;测试里调小,生产保持 5 秒
     publish_interval_s: float = 5.0
@@ -488,13 +491,19 @@ class Handler(BaseHTTPRequestHandler):
             model = str(item.get("model") or ImageProvider.model)
             enabled = item.get("enabled") is not False
             api_key = str(item.get("apiKey") or "")
+            chat_model = str(item.get("chatModel") or "")
             existing = current.provider_for(name)
             # 脱敏值或空串 = 「没改」,保留库里的原 key
             if existing is not None and (not api_key or api_key == _mask_key(existing.api_key)):
                 api_key = existing.api_key
             merged.append(
                 ImageProvider(
-                    name=name, base_url=base_url, model=model, api_key=api_key, enabled=enabled
+                    name=name,
+                    base_url=base_url,
+                    model=model,
+                    api_key=api_key,
+                    enabled=enabled,
+                    chat_model=chat_model,
                 )
             )
 
@@ -525,13 +534,17 @@ class Handler(BaseHTTPRequestHandler):
             raise _ApiError(HTTPStatus.BAD_REQUEST, "interval 必须是 0-600 的数字") from None
         if not (0 <= interval_s <= 600):
             raise _ApiError(HTTPStatus.BAD_REQUEST, "interval 必须是 0-600 的数字")
-        # 交付尺寸:agnes 的 1K 原生是 1248x832,交付 1536x1024 由本地放大补齐
-        size_map = {"1536x1024": "1K", "2496x1664": "2K"}
-        size = str(body.get("size") or "1536x1024")
-        if size not in size_map:
-            raise _ApiError(
-                HTTPStatus.BAD_REQUEST, f"size 只支持 {'、'.join(size_map)}(收到 {size!r})"
-            )
+        # 尺寸:新参 tier+ratio;老参 size("1536x1024"/"2496x1664")兼容映射到 3:2
+        tier = body.get("tier")
+        ratio = body.get("ratio")
+        if body.get("size") and not tier:
+            legacy = {"1536x1024": "1K", "2496x1664": "2K"}
+            tier = legacy.get(str(body["size"]))
+            ratio = "3:2"
+            if tier is None:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, f"size 只支持 {'、'.join(legacy)}(收到 {body['size']!r})")
+        tier = str(tier or "1K")
+        ratio = str(ratio or "3:2")
 
         config = self.context.settings.load()
         name = body.get("provider")
@@ -545,12 +558,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise _ApiError(HTTPStatus.BAD_REQUEST, "还没有配置 AI 生成服务商")
             provider = enabled[0]
 
-        # 差异化注入:同一 prompt 批量生成容易收敛成一张脸,每张注入随机风格变体
-        vary = bool(body.get("vary"))
+        # 差异化注入:同一 prompt 批量生成容易收敛成一张脸,每张注入随机风格变体;
+        # style 参数 = 生成页「风格点选」,固定画风、构图/色调仍随机
+        style = str(body.get("style") or "random")
+        if style != "random" and style not in image_gen.STYLE_MODIFIERS:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, f"风格必须是 random 或 {'、'.join(image_gen.STYLE_MODIFIERS)}")
+        vary = style != "random" or bool(body.get("vary"))
         full_bleed = bool(body.get("fullBleed"))
 
         try:
-            generator = image_gen.make_generator(provider, size_map[size])
+            generator = image_gen.make_generator(provider, tier, ratio)
         except ValueError as exc:
             raise _ApiError(HTTPStatus.BAD_REQUEST, str(exc)) from None
         out_dir = image_gen.output_dir(_gen_root(self.context))
@@ -563,11 +580,15 @@ class Handler(BaseHTTPRequestHandler):
             ref_b64 = base64.b64encode(ref_path.read_bytes()).decode()
 
         def final_prompt() -> str:
-            return (
-                image_gen.vary_prompt(base_prompt, full_bleed)
-                if vary
-                else (f"{base_prompt}, {image_gen.FULL_BLEED_MODIFIER}" if full_bleed else base_prompt)
-            )
+            if style != "random":
+                return image_gen.vary_prompt(base_prompt, full_bleed, style=style)
+            if vary:
+                return image_gen.vary_prompt(base_prompt, full_bleed)
+            parts = [base_prompt]
+            if full_bleed:
+                parts.append(image_gen.FULL_BLEED_MODIFIER)
+            parts.append(image_gen.FLAT_2D_MODIFIER)
+            return ", ".join(parts)
 
         if count == 1:
             # 单张保持原语义:失败 502 / 质检不过 400,页面能直接拿到错误
@@ -701,6 +722,210 @@ class Handler(BaseHTTPRequestHandler):
         path.unlink()
         self._send_json({"deleted": path.name})
 
+    # ---- AI 生成:流水线(主题 → 主体 → 6 槽量产) ----
+
+    def _pick_gen_provider(self) -> ImageProvider:
+        config = self.context.settings.load()
+        enabled = [p for p in config.image_providers if p.enabled]
+        if not enabled:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "还没有配置 AI 生成服务商")
+        # 流水线要用文本+图像双能力:同名 key 下 agnes 天然双模态,
+        # 优先挑名字/域名像 agnes 的;挑不到再退回第一个启用的。
+        for provider in enabled:
+            if "agnes" in f"{provider.name} {provider.base_url}".lower():
+                return provider
+        return enabled[0]
+
+    def _pipeline_root(self) -> Path:
+        return self.context.pipeline_dir or data_dir()
+
+    def _load_pipeline_run(self, run_id: str) -> dict:
+        try:
+            return gen_pipeline.load_run(self._pipeline_root(), run_id)
+        except ValueError as exc:
+            raise _ApiError(HTTPStatus.NOT_FOUND, str(exc)) from None
+
+    def _post_pipeline_runs(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        seed = str(body.get("seed") or "").strip()
+        ref_b64: str | None = None
+        ref_name = body.get("refImage")
+        if ref_name:
+            ref_path = _ref_image_path(self.context, {"name": str(ref_name)})
+            ref_b64 = base64.b64encode(ref_path.read_bytes()).decode()
+        if not seed and not ref_b64:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "seed 和参考图至少要有一个")
+        provider = self._pick_gen_provider()
+        run = gen_pipeline.create_run(
+            self._pipeline_root(), seed, auto=bool(body.get("auto"))
+        )
+        run["refImage"] = bool(ref_b64)
+        outcome = gen_pipeline.brainstorm_themes(provider, run["seed"], ref_b64=ref_b64)
+        run["proposedThemesError"] = outcome["error"]
+        if run["auto"]:
+            gen_pipeline.confirm_themes(run, outcome["themes"])
+        else:
+            run["proposedThemes"] = outcome["themes"]
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json(run)
+
+    def _get_pipeline_run(self, params: dict, query: dict) -> None:
+        self._send_json(self._load_pipeline_run(str(params.get("id") or "")))
+
+    def _post_pipeline_themes(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        raw = body.get("themes")
+        if not isinstance(raw, list) or not raw:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "themes 必须是非空数组")
+        run = self._load_pipeline_run(str(params.get("id") or ""))
+        gen_pipeline.confirm_themes(run, raw)
+        # 确认的主题并入主题库(按名去重),成为持久资产
+        config = self.context.settings.load()
+        existing = {t.name for t in config.gen_themes}
+        next_id = max((t.id for t in config.gen_themes), default=0) + 1
+        added = [
+            GenTheme(id=next_id + i, name=t["name"], prompt=t["prompt"])
+            for i, t in enumerate(run["themes"])
+            if t["name"] not in existing
+        ]
+        if added:
+            self.context.settings.save(
+                replace(config, gen_themes=tuple(config.gen_themes) + tuple(added))
+            )
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json(run)
+
+    def _post_pipeline_subjects_brainstorm(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        theme_id = _positive_int(body.get("themeId"), "themeId")
+        run = self._load_pipeline_run(str(params.get("id") or ""))
+        theme = next((t for t in run["themes"] if t["id"] == theme_id), None)
+        if theme is None:
+            raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到主题 {theme_id}")
+        config = self.context.settings.load()
+        result = gen_pipeline.brainstorm_subjects(
+            self._pick_gen_provider(), theme, config.title.blocked_words
+        )
+        run.setdefault("proposedSubjects", {})[str(theme_id)] = result
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json(result)
+
+    def _post_pipeline_subjects(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        raw = body.get("subjects")
+        if not isinstance(raw, list) or not raw:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "subjects 必须是非空数组")
+        run = self._load_pipeline_run(str(params.get("id") or ""))
+        # 前端只传 name/prompt/themeId/master,补上 themeName 快照
+        names = {t["id"]: t["name"] for t in run["themes"]}
+        for item in raw:
+            if isinstance(item, dict):
+                item["themeName"] = names.get(int(item.get("themeId") or 0), "")
+        gen_pipeline.confirm_subjects(run, raw)
+        gen_pipeline.build_slots(self._pick_gen_provider(), run)
+        # 槽位带中文展示名,前端直接渲染
+        for slot in run.get("styleSlots") or []:
+            slot["label"] = gen_pipeline.slot_label(slot)
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json(run)
+
+    def _post_pipeline_mass(self, params: dict, query: dict) -> None:
+        run = self._load_pipeline_run(str(params.get("id") or ""))
+        if run.get("massRunning"):
+            self._send_json({"started": False, "reason": "已经在跑了"})
+            return
+        if not run.get("styleSlots") or not run.get("subjects"):
+            raise _ApiError(HTTPStatus.CONFLICT, "主体或风格槽还没准备好,不能量产")
+        provider = self._pick_gen_provider()
+        run["massRunning"] = True
+        run.pop("stopRequested", None)
+        run.pop("massError", None)
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        root = self._pipeline_root()
+        gen_root = _gen_root(self.context)
+        # 停止按钮要能碰到线程手里的同一份 run:挂到模块级注册表
+        _ACTIVE_RUNS[run["runId"]] = run
+
+        def work() -> None:
+            try:
+                gen_pipeline.run_mass(
+                    gen_root,
+                    provider,
+                    run,
+                    save=lambda r: gen_pipeline.save_run(root, r),
+                )
+            except Exception as exc:  # 线程里没人接住:落状态文件,别让 run 假死
+                run["massRunning"] = False
+                run["massError"] = str(exc)
+                gen_pipeline.save_run(root, run)
+            finally:
+                _ACTIVE_RUNS.pop(run["runId"], None)
+
+        threading.Thread(target=work, daemon=True).start()
+        self._send_json({"started": True})
+
+    def _post_pipeline_stop(self, params: dict, query: dict) -> None:
+        """取消量产:给运行中的线程置停止标志,已完成的槽保留可续跑。"""
+        run_id = str(params.get("id") or "")
+        run = _ACTIVE_RUNS.get(run_id)
+        if run is None:
+            raise _ApiError(HTTPStatus.CONFLICT, "这个 run 没有在跑,无需停止")
+        run["stopRequested"] = True
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json({"stopping": True})
+
+    def _post_pipeline_slots(self, params: dict, query: dict) -> None:
+        """量产前改风格槽:卡片点选/自定义的结果整单保存。"""
+        body = self._read_json()
+        run = self._load_pipeline_run(str(params.get("id") or ""))
+        if run.get("massRunning"):
+            raise _ApiError(HTTPStatus.CONFLICT, "量产进行中,不能改风格槽")
+        slots = gen_pipeline.normalize_slots_input(body.get("slots"))
+        if slots is None:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "风格槽不合法:每项含 style/composition/color,共 1-12 个")
+        run["styleSlots"] = slots
+        for slot in slots:
+            slot["label"] = gen_pipeline.slot_label(slot)
+        # 主体上旧的槽位进度与新槽数可能对不上:清掉未开始的,保留已完成文件不动
+        for subject in run["subjects"]:
+            subject["slots"] = {
+                k: v for k, v in subject.get("slots", {}).items() if v.get("status") == "ok"
+            }
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json(run)
+
+    # ---- 风格槽示例图(每画风一张,懒生成,本机缓存) ----
+
+    def _get_style_examples(self, params: dict, query: dict) -> None:
+        examples_dir = _examples_root(self.context)
+        items = []
+        missing = []
+        for style in image_gen.STYLE_MODIFIERS:
+            name = gen_pipeline.style_example_name(style)
+            ready = (examples_dir / name).is_file()
+            if not ready:
+                missing.append(style)
+            items.append(
+                {
+                    "style": style,
+                    "label": gen_pipeline.STYLE_LABELS.get(style, style),
+                    "url": f"/api/pipeline/style-examples/{name}",
+                    "ready": ready,
+                }
+            )
+        if missing:
+            _ensure_examples(self.context, self._pick_gen_provider(), missing)
+        self._send_json({"examples": items, "allReady": not missing})
+
+    def _get_style_example(self, params: dict, query: dict) -> None:
+        name = params.get("name") or ""
+        if not re.fullmatch(r"\d+-[0-9a-z-]+\.png", name):
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "示例图文件名不合法")
+        path = _examples_root(self.context) / name
+        if not path.is_file():
+            raise _ApiError(HTTPStatus.NOT_FOUND, "示例图还没生成好")
+        self._send_file(path, "image/png")
+
     # ---- cn 站登录(与 CLI `temu-pod login` 同一存储) ----
 
     def _get_login(self, params: dict, query: dict) -> None:
@@ -745,8 +970,8 @@ class Handler(BaseHTTPRequestHandler):
     def _put_config(self, params: dict, query: dict) -> None:
         raw = self._read_json()
         config = AppConfig.from_dict(raw)
-        if "imageProviders" not in raw or "genPrompts" not in raw:
-            # 旧前端/手写的保存不带这两段:保留库里现有的,别顺手把 key 和提示词抹掉
+        if "imageProviders" not in raw or "genPrompts" not in raw or "genThemes" not in raw:
+            # 旧前端/手写的保存不带这几段:保留库里现有的,别顺手把 key 和提示词抹掉
             existing = self.context.settings.load()
             config = replace(
                 config,
@@ -754,6 +979,7 @@ class Handler(BaseHTTPRequestHandler):
                 if "imageProviders" not in raw
                 else config.image_providers,
                 gen_prompts=existing.gen_prompts if "genPrompts" not in raw else config.gen_prompts,
+                gen_themes=existing.gen_themes if "genThemes" not in raw else config.gen_themes,
             )
         problems = validate_config(config)
         if problems:
@@ -915,6 +1141,7 @@ def _provider_dict(provider: ImageProvider) -> dict:
         "apiKey": _mask_key(provider.api_key),
         "hasKey": bool(provider.api_key),
         "enabled": provider.enabled,
+        "chatModel": provider.chat_model,
     }
 
 
@@ -937,6 +1164,44 @@ def _gen_file_path(context: ServerContext, params: dict) -> Path:
 
 def _refs_root(context: ServerContext) -> Path:
     return _gen_root(context) / "_refs"
+
+
+# 正在量产的 run 注册表:停止按钮与 worker 线程共享同一份 dict
+_ACTIVE_RUNS: dict[str, dict] = {}
+
+# 示例图生成中的防重标志
+_EXAMPLES_BUSY = False
+
+
+def _examples_root(context: ServerContext) -> Path:
+    root = (context.pipeline_dir or data_dir()) / "gen_pipeline" / "examples"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _ensure_examples(context: ServerContext, provider: ImageProvider, missing: list[str]) -> None:
+    """缺示例图时后台逐张补(真实图像接口),生成完文件就在;重复调用自动跳过。"""
+    global _EXAMPLES_BUSY
+    if _EXAMPLES_BUSY:
+        return
+    _EXAMPLES_BUSY = True
+    out_dir = _examples_root(context)
+
+    def work() -> None:
+        global _EXAMPLES_BUSY
+        try:
+            generator = image_gen.make_generator(provider)
+            for style in missing:
+                path = out_dir / gen_pipeline.style_example_name(style)
+                if path.is_file():
+                    continue
+                result = generator.generate(gen_pipeline.style_example_prompt(style))
+                if result.ok and not image_gen.check_image(result.png_bytes, generator.expected_size):
+                    path.write_bytes(result.png_bytes)
+        finally:
+            _EXAMPLES_BUSY = False
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _ref_image_path(context: ServerContext, params: dict) -> Path:
@@ -1120,6 +1385,16 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("POST", re.compile(r"^/api/login$"), "_post_login"),
     ("POST", re.compile(r"^/api/ref-images$"), "_post_ref_image"),
     ("POST", re.compile(r"^/api/generate$"), "_post_generate"),
+    ("POST", re.compile(r"^/api/pipeline/runs$"), "_post_pipeline_runs"),
+    ("GET", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)$"), "_get_pipeline_run"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/themes$"), "_post_pipeline_themes"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/subjects/brainstorm$"), "_post_pipeline_subjects_brainstorm"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/subjects$"), "_post_pipeline_subjects"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/mass$"), "_post_pipeline_mass"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/stop$"), "_post_pipeline_stop"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/slots$"), "_post_pipeline_slots"),
+    ("GET", re.compile(r"^/api/pipeline/style-examples$"), "_get_style_examples"),
+    ("GET", re.compile(r"^/api/pipeline/style-examples/(?P<name>[\w.-]+\.png)$"), "_get_style_example"),
     ("DELETE", re.compile(r"^/api/gen-files/(?P<date>\d{8})/(?P<name>[^/]+)$"), "_delete_gen_file"),
     ("DELETE", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_delete_ref_image"),
     ("POST", re.compile(r"^/api/patterns$"), "_post_patterns"),

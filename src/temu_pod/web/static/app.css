@@ -710,10 +710,174 @@ label.check {
   cursor: pointer;
 }
 
+/* ---- 流水线 ---- */
+
+.pl-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 5px 0;
+}
+
+.pl-row input[data-field="name"] { width: 160px; }
+.pl-row input.grow { flex: 1 1 260px; }
+
+.pl-theme-group {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-muted);
+}
+
+.pl-theme-group h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+#pl-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+#pl-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* ---- 图库分组 ---- */
+
+.file-group h3 {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---- 流水线卡片 ---- */
+
+.card-grid {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.pick-card {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pick-card:hover { border-color: var(--muted); transform: translateY(-1px); }
+
+.pick-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.pick-card .card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pick-card .card-cn {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.pick-card .card-en {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.pick-card.editing { cursor: default; }
+.pick-card.editing input { width: 100%; margin-bottom: 6px; font-size: 12px; }
+
+.pl-defaults {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.default-card {
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border-style: dashed;
+}
+
+/* ---- 风格槽卡片 ---- */
+
+.slot-card {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  padding: 8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.slot-card:hover { border-color: var(--muted); }
+.slot-card.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.slot-card.dimmed { opacity: 0.45; cursor: not-allowed; }
+
+.slot-card .slot-example {
+  width: 100%;
+  height: 110px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-muted);
+  cursor: zoom-in;
+}
+
+.slot-card .card-title { margin: 0; font-size: 12px; font-weight: 700; }
+.slot-card .file-actions { margin: 0; }
+
+#pl-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
 /* ---- 窄屏 ---- */
 
 @media (max-width: 640px) {
   .topbar { padding: 10px 14px; gap: 10px; flex-wrap: wrap; }
   .statusbar, main { padding-left: 14px; padding-right: 14px; }
   .card { padding: 14px; }
+}
+
+/* ---- 风格点选 chips ---- */
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 12px;
 }

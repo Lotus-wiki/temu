@@ -54,6 +54,7 @@ def web(tmp_path):
         pattern_dir=tmp_path / "uploads",
         gen_dir=tmp_path / "gen",
         token_store=token_store,
+        pipeline_dir=tmp_path / "pipeline",
         client_factory=client_factory,
     )
     httpd = create_server(port=0, context=context)
@@ -1780,7 +1781,8 @@ def test_frontend_has_ref_image_controls():
     assert "refImage" in source
     assert 'id="ref-file"' in html
     assert 'id="ref-list"' in html
-    assert 'id="gen-size"' in html
+    assert 'id="gen-tier"' in html
+    assert 'id="gen-ratio"' in html
 
 
 # ---- 差异化注入(vary / fullBleed) ----
@@ -1832,6 +1834,348 @@ def test_generate_full_bleed_appended(web, monkeypatch):
 def test_frontend_has_vary_controls():
     source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    assert "gen-vary" in html
+    assert "gen-style-chips" in html
     assert "gen-fullbleed" in html
-    assert '"vary"' in source or "vary:" in source
+    assert "gen-mode" in html
+    assert "GEN_EXAMPLES" in source
+    assert "renderGenStyleChips" in source
+    assert "style: state.genStyle" in source
+
+
+# ---- 流水线路由 ----
+
+
+def _pipeline_provider(settings: SettingsStore) -> None:
+    settings.save(
+        replace(
+            settings.load(),
+            image_providers=(
+                ImageProvider(
+                    name="agnes-25",
+                    base_url="https://api.agnes-ai.cn/v1",
+                    model="agnes-image-2.5-flash",
+                    api_key="k",
+                    chat_model="agnes-2.0-flash",
+                ),
+            ),
+        )
+    )
+
+
+def _chat_stub(monkeypatch, themes=None, subjects=None):
+    """按 prompt 内容返回主题或主体 JSON,模拟文本模型。"""
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        content = messages[0]["content"]
+        if "差异化主题" in content:
+            payload = themes if themes is not None else [{"name": "雪地精灵", "prompt": "snow gnomes"}]
+        else:
+            payload = subjects if subjects is not None else [{"name": "地精", "prompt": "cute gnome"}]
+        return image_gen.ChatResult(True, json.dumps(payload))
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+
+
+def test_pipeline_full_flow_to_mass(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    _chat_stub(monkeypatch, themes=[{"name": "雪地精灵", "prompt": "snow gnomes"}])
+    monkeypatch.setattr(
+        image_gen.httpx, "post", lambda url, headers, json, timeout: _b64_response(_solid_png())
+    )
+    monkeypatch.setattr("temu_pod.gen_pipeline.time.sleep", lambda _s: None)
+
+    client = httpx.Client()
+    # Stage 1:建 run + brainstorm 主题
+    run = client.post(
+        f"{web.base}/api/pipeline/runs", json={"seed": "圣诞节,地垫"}
+    ).json()
+    assert run["stage"] == "themes"
+    assert run["proposedThemes"][0]["name"] == "雪地精灵"
+
+    # 确认主题 -> 进主题库
+    run = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/themes",
+        json={"themes": run["proposedThemes"]},
+    ).json()
+    assert run["stage"] == "subjects"
+    assert web.settings.load().gen_themes[0].name == "雪地精灵"
+
+    # Stage 2:展开主体(违禁词:配置一个试试剔除)
+    web.settings.save(
+        replace(web.settings.load(), title=web.settings.load().title.__class__(prefix="【JIT】", suffix="", blocked_words=("禁用词",)))
+    )
+    result = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/subjects/brainstorm",
+        json={"themeId": run["themes"][0]["id"]},
+    ).json()
+    assert result["subjects"][0]["name"] == "地精"
+
+    run = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/subjects",
+        json={"subjects": [{**result["subjects"][0], "themeId": run["themes"][0]["id"], "master": False}]},
+    ).json()
+    assert run["stage"] == "mass"
+    assert len(run["styleSlots"]) == 6
+    # 槽位带中文标签
+    assert all(slot.get("label") for slot in run["styleSlots"])
+    assert "画风" in run["styleSlots"][0]["label"]
+
+    # Stage 3:量产(后台线程),轮询到 done
+    started = client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/mass").json()
+    assert started["started"] is True
+    assert client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/mass").json()["started"] is False  # 重复启动被拒
+
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        state = client.get(f"{web.base}/api/pipeline/runs/{run['runId']}").json()
+        if not state.get("massRunning"):
+            break
+        time.sleep(0.05)
+    assert state.get("stage") == "done", state
+    assert state["massSummary"] == {"ok": 6, "total": 6}
+    assert all(s["status"] == "ok" for s in state["subjects"][0]["slots"].values())
+
+    # 图库带流水线标签
+    files = client.get(f"{web.base}/api/gen-files").json()["files"]
+    tagged = [f for f in files if f.get("pipeline") == run["runId"]]
+    assert len(tagged) == 6
+    assert all(f["theme"] == "雪地精灵" and f["subject"] == "地精" for f in tagged)
+    assert {f["slot"] for f in tagged} == {1, 2, 3, 4, 5, 6}
+
+
+def test_pipeline_auto_mode_and_chat_failure(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    # chat 失败:auto 模式也不硬失败,run 落到空主题
+    monkeypatch.setattr(
+        image_gen, "chat_completion", lambda *a, **k: image_gen.ChatResult(False, error="网络错误")
+    )
+    client = httpx.Client()
+    run = client.post(f"{web.base}/api/pipeline/runs", json={"seed": "x", "auto": True}).json()
+    assert run["stage"] == "subjects"  # auto 直接确认(空列表也走)
+    assert run["themes"] == []
+
+
+def test_pipeline_requires_seed_and_valid_stages(web):
+    _pipeline_provider(web.settings)
+    client = httpx.Client()
+    assert client.post(f"{web.base}/api/pipeline/runs", json={}).status_code == 400
+    assert client.get(f"{web.base}/api/pipeline/runs/ghost-1").status_code == 404
+
+
+def test_frontend_has_pipeline_and_gallery_grouping():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/pipeline/runs" in source
+    assert "plStart" in source and "plStartMass" in source
+    assert "startPipelinePoll" in source
+    assert "toggleFilesGroup" in source
+    assert 'id="tab-pipeline"' in html
+    assert 'id="pl-seed"' in html
+    assert 'id="pl-subjects"' in html
+    assert 'id="pl-mass-start"' in html
+    assert 'id="files-group"' in html
+    assert 'id="pl-seed-pick"' in html
+    assert 'id="pl-theme-custom"' in html
+    assert "pick-card" in source
+    assert "defaultThemeCards" in source
+
+
+def test_frontend_js_parses():
+    """前端是整个页面的开关:一处语法错误 = 全站标签点不动。用 node 做语法检查。"""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("本机没有 node,跳过语法检查")
+    result = subprocess.run(
+        [node, "--check", str(STATIC_DIR / "app.js")],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+# ---- 风格槽编辑 / 取消量产 / 示例图 ----
+
+
+def test_pipeline_slots_save_validates(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    _chat_stub(monkeypatch)
+    client = httpx.Client()
+    run = _pipeline_run_to_mass(web, client, monkeypatch)
+
+    good = [
+        {"style": image_gen.STYLE_MODIFIERS[0], "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]}
+    ]
+    run = client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/slots", json={"slots": good}).json()
+    assert len(run["styleSlots"]) == 1
+    assert run["styleSlots"][0]["label"]
+
+    bad = [{"style": "不存在的画风", "composition": "x", "color": "y"}]
+    assert client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/slots", json={"slots": bad}).status_code == 400
+
+
+def _pipeline_run_to_mass(web, client, monkeypatch):
+    """helper:建 run 一路确认到 mass 阶段(stub chat)。"""
+    run = client.post(f"{web.base}/api/pipeline/runs", json={"seed": "x"}).json()
+    run = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/themes",
+        json={"themes": run["proposedThemes"][:1]},
+    ).json()
+    result = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/subjects/brainstorm",
+        json={"themeId": run["themes"][0]["id"]},
+    ).json()
+    return client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/subjects",
+        json={"subjects": [{**result["subjects"][0], "themeId": run["themes"][0]["id"], "master": False}]},
+    ).json()
+
+
+def test_pipeline_stop_endpoint(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    _chat_stub(monkeypatch)
+    _stub_generate(monkeypatch, _solid_png())
+    monkeypatch.setattr("temu_pod.gen_pipeline.time.sleep", lambda _s: None)
+    client = httpx.Client()
+    run = _pipeline_run_to_mass(web, client, monkeypatch)
+
+    assert client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/stop").status_code == 409  # 没在跑
+    assert client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/mass").json()["started"] is True
+    assert client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/stop").json()["stopping"] is True
+    # 再点一次:线程还没收干净时是幂等 200,已收干净是 409,都合法
+    assert client.post(f"{web.base}/api/pipeline/runs/{run['runId']}/stop").status_code in (200, 409)
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        state = client.get(f"{web.base}/api/pipeline/runs/{run['runId']}").json()
+        if not state.get("massRunning"):
+            break
+        time.sleep(0.05)
+    assert state["massError"] == "已手动停止"
+    assert state["stage"] == "mass"  # 可续跑
+
+
+def test_style_examples_endpoint(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png())
+    monkeypatch.setattr("temu_pod.gen_pipeline.time.sleep", lambda _s: None)
+    client = httpx.Client()
+    body = client.get(f"{web.base}/api/pipeline/style-examples").json()
+    assert len(body["examples"]) == len(image_gen.STYLE_MODIFIERS)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        body = client.get(f"{web.base}/api/pipeline/style-examples").json()
+        if body["allReady"]:
+            break
+        time.sleep(0.1)
+    assert body["allReady"]
+    first = body["examples"][0]
+    served = client.get(f"{web.base}{first['url']}")
+    assert served.status_code == 200 and "image/png" in served.headers["content-type"]
+    assert client.get(f"{web.base}/api/pipeline/style-examples/evil.png").status_code == 400
+
+
+def test_frontend_has_slot_cards_and_stop():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "slot-card" in source
+    assert "plStopMass" in source
+    assert "loadStyleExamples" in source
+    assert 'id="pl-mass-stop"' in html
+    assert 'id="pl-slots-save"' in html
+    assert 'id="pl-slot-gallery"' in html
+    assert 'id="pl-slot-style"' in html
+
+
+def test_pipeline_run_with_reference_image(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    seen: dict = {}
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        seen["images"] = images
+        return image_gen.ChatResult(True, '[{"name": "看图主题", "prompt": "p", "promptCn": "c"}]')
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    png = _solid_png()
+    ref_name = httpx.Client().post(
+        f"{web.base}/api/ref-images", params={"filename": "ref.png"}, content=png
+    ).json()["name"]
+
+    run = httpx.Client().post(
+        f"{web.base}/api/pipeline/runs", json={"seed": "", "refImage": ref_name}
+    ).json()
+    assert run["refImage"] is True
+    assert run["proposedThemes"][0]["name"] == "看图主题"
+    assert seen["images"] and seen["images"][0].startswith("data:image/png;base64,")
+
+    # seed 和参考图都没有 → 400
+    assert httpx.Client().post(f"{web.base}/api/pipeline/runs", json={}).status_code == 400
+
+
+def test_generate_always_sends_flat_2d_suffix(web, monkeypatch):
+    """硬约束:不管单发走哪条路径,发给模型的 prompt 都必须带 2D 平面后缀。"""
+    _save_provider(web.settings)
+    seen: dict = {}
+
+    def spy(url, headers, json, timeout):
+        seen["prompt"] = json["prompt"]
+        return _b64_response(_solid_png())
+
+    monkeypatch.setattr(image_gen.httpx, "post", spy)
+    client = httpx.Client()
+    # 不带 vary 的最朴素路径
+    client.post(f"{web.base}/api/generate", json={"provider": "agnes-25", "prompt": "plain tree"})
+    assert image_gen.FLAT_2D_MODIFIER in seen["prompt"]
+    assert seen["prompt"].startswith("plain tree")
+    # vary 路径
+    client.post(f"{web.base}/api/generate", json={"provider": "agnes-25", "prompt": "vary tree", "count": 1, "vary": True})
+    assert image_gen.FLAT_2D_MODIFIER in seen["prompt"]
+
+
+def test_generate_with_ratio_and_style(web, monkeypatch):
+    """image-2 式参数:tier+ratio 走文档尺寸表,style 固定画风。"""
+    _save_provider(web.settings)
+    seen: dict = {}
+    calls = {"n": 0}
+
+    def spy(url, headers, json, timeout):
+        seen.update(json=json)
+        calls["n"] += 1
+        # 按请求的档位回对应原生尺寸的假图,QC 才能过
+        size = (1312, 736) if json.get("ratio") == "16:9" else ((2496, 1664) if json.get("size") == "2K" else (1248, 832))
+        return _b64_response(_solid_png(size))
+
+    monkeypatch.setattr(image_gen.httpx, "post", spy)
+    client = httpx.Client()
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={
+            "provider": "agnes-25",
+            "prompt": "banner scene",
+            "tier": "1K",
+            "ratio": "16:9",
+            "style": image_gen.STYLE_MODIFIERS[0],
+        },
+    ).json()
+    assert record["status"] == "ok"
+    assert seen["json"]["ratio"] == "16:9"
+    assert image_gen.STYLE_MODIFIERS[0] in seen["json"]["prompt"]  # 固定画风进了 prompt
+
+    # 老 size 参数兼容
+    assert (
+        client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "legacy", "size": "2496x1664"},
+        ).status_code
+        == 200
+    )
+    # 非法比例
+    assert (
+        client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "x", "ratio": "5:4"},
+        ).status_code
+        == 400
+    )

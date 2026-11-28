@@ -30,6 +30,9 @@ const state = {
   refImages: [],
   refSelected: null,  // 选中的参考图名字;null = 纯文生图
   refImagesLoaded: false,
+  genStyle: "random",
+  pipeline: { run: null, pollTimer: null, subjectsByTheme: {}, examples: null, showGallery: false },
+  filesGroup: false,   // 图库按主题分组视图
   filesLoaded: false,
   batchId: null,
   pollTimer: null,
@@ -108,7 +111,7 @@ function showTab(name) {
   for (const button of document.querySelectorAll("nav button")) {
     button.classList.toggle("active", button.dataset.tab === name);
   }
-  for (const id of ["run", "gen", "files", "config", "history"]) {
+  for (const id of ["run", "gen", "pipeline", "files", "config", "history"]) {
     document.getElementById(`tab-${id}`).hidden = id !== name;
   }
   // 配置只在启动时读一次:切标签页不能把用户还没保存的改动冲掉
@@ -116,6 +119,8 @@ function showTab(name) {
   if (name === "gen" && !state.providersLoaded) loadProviders();
   if (name === "gen" && !state.genPromptsLoaded) loadGenPrompts();
   if (name === "gen" && !state.refImagesLoaded) loadRefImages();
+  if (name === "pipeline" && !state.genPromptsLoaded) loadGenPrompts();
+  if (name === "pipeline" && !state.refImagesLoaded) loadRefImages();
   if (name === "files" && !state.filesLoaded) loadFiles();
   if (name === "history") loadHistory();
 }
@@ -574,6 +579,57 @@ async function saveProviders() {
   }
 }
 
+// ---- AI 生成:示例卡片 / 风格点选 / 字数统计 ----
+
+const GEN_EXAMPLES = [
+  { label: "圣诞地精", prompt: "cute christmas gnome holding gifts, warm colors" },
+  { label: "雪橇夜空", prompt: "santa claus in sleigh pulled by reindeer over a snowy village" },
+  { label: "复古卡车", prompt: "red vintage truck carrying a christmas tree on a snowy road" },
+  { label: "雪花曼陀罗", prompt: "geometric snowflakes arranged in a symmetrical mandala pattern" },
+  { label: "水牛格纹", prompt: "buffalo check plaid pattern with small pine trees and stars" },
+  { label: "热可可", prompt: "hot cocoa mug with marshmallows, cozy winter scene" },
+];
+
+function renderGenExamples() {
+  document.getElementById("gen-examples").replaceChildren(
+    ...GEN_EXAMPLES.map((example) => {
+      const card = el("li", "pick-card");
+      card.append(el("p", "card-title", example.label));
+      card.append(el("p", "card-en", example.prompt));
+      card.addEventListener("click", () => {
+        document.getElementById("gen-prompt").value = example.prompt;
+        updateGenCharcount();
+      });
+      return card;
+    })
+  );
+}
+
+function updateGenCharcount() {
+  const node = document.getElementById("gen-charcount");
+  if (node) node.textContent = String(document.getElementById("gen-prompt").value.length);
+}
+
+function renderGenStyleChips() {
+  const box = document.getElementById("gen-style-chips");
+  const chips = [["random", "随机变体"], ...SLOT_STYLE_OPTIONS];
+  box.replaceChildren(
+    ...chips.map(([value, label]) => {
+      const chip = el(
+        "button",
+        state.genStyle === value ? "step-chip current" : "step-chip",
+        label
+      );
+      chip.type = "button";
+      chip.addEventListener("click", () => {
+        state.genStyle = value;
+        renderGenStyleChips();
+      });
+      return chip;
+    })
+  );
+}
+
 // ---- AI 生成:常用提示词 ----
 
 async function loadGenPrompts() {
@@ -600,6 +656,11 @@ function renderGenPromptPick() {
     options.push(option);
   }
   select.replaceChildren(...options);
+  // 流水线的种子下拉复用同一份提示词
+  const plSelect = document.getElementById("pl-seed-pick");
+  if (plSelect) {
+    plSelect.replaceChildren(...options.map((option) => option.cloneNode(true)));
+  }
 }
 
 function renderGenPromptsList() {
@@ -669,6 +730,20 @@ async function loadRefImages() {
   }
   state.refImagesLoaded = true;
   renderRefImages();
+  // 流水线的「看图出主题」下拉共用同一份参考图列表
+  const plSelect = document.getElementById("pl-ref");
+  if (plSelect) {
+    const none = el("option", "", "不使用参考图");
+    none.value = "";
+    plSelect.replaceChildren(
+      none,
+      ...state.refImages.map((ref) => {
+        const option = el("option", "", ref.name);
+        option.value = ref.name;
+        return option;
+      })
+    );
+  }
 }
 
 function renderRefImages() {
@@ -786,12 +861,17 @@ async function doGenerate() {
   const providerName = document.getElementById("gen-provider").value;
   const count = Math.max(1, Number(document.getElementById("gen-count").value) || 1);
   const interval = Number(document.getElementById("gen-interval").value);
+  const mode = document.getElementById("gen-mode").value;
   if (!prompt) {
     setStatus("先写提示词", "error");
     return;
   }
   if (!providerName) {
     setStatus("先到「配置」页添加并启用一个生成服务商", "error");
+    return;
+  }
+  if (mode === "img" && !state.refSelected) {
+    setStatus("图生图模式要先在下面选中一张参考图", "error");
     return;
   }
 
@@ -809,10 +889,11 @@ async function doGenerate() {
         prompt,
         count,
         interval,
-        size: document.getElementById("gen-size").value,
-        vary: document.getElementById("gen-vary").checked,
+        tier: document.getElementById("gen-tier").value,
+        ratio: document.getElementById("gen-ratio").value,
+        style: state.genStyle,
         fullBleed: document.getElementById("gen-fullbleed").checked,
-        ...(state.refSelected ? { refImage: state.refSelected } : {}),
+        ...(mode === "img" && state.refSelected ? { refImage: state.refSelected } : {}),
       }),
     });
     const records = data.records || [data];
@@ -867,6 +948,519 @@ async function saveLogin() {
   }
 }
 
+// ---- 流水线:主题 → 主体 → 6 槽量产 ----
+
+function plRun() {
+  return state.pipeline.run;
+}
+
+async function plStart() {
+  const seed = document.getElementById("pl-seed").value.trim();
+  const count = Math.max(1, Math.min(20, Number(document.getElementById("pl-count").value) || 8));
+  const refImage = document.getElementById("pl-ref").value || undefined;
+  if (!seed && !refImage) {
+    setStatus("方向种子和参考图至少要填一个", "error");
+    return;
+  }
+  const button = document.getElementById("pl-start");
+  button.disabled = true;
+  setStatus(refImage ? "正在看图 brainstorm 主题…" : "正在 brainstorm 主题…", "busy");
+  try {
+    const run = await api("/api/pipeline/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ seed, count, auto: document.getElementById("pl-auto").checked, refImage }),
+    });
+    state.pipeline.run = run;
+    state.pipeline.subjectsByTheme = {};
+    renderPipeline();
+    if (run.proposedThemesError && !(run.proposedThemes || []).length) {
+      setStatus(`brainstorm 失败:${run.proposedThemesError}(检查启用的服务商是否有文本能力)`, "error");
+    } else {
+      setStatus(
+        run.auto ? "全自动:主题已确认,逐主题点「展开主体」" : "主题已生成,审核后确认",
+        "ok"
+      );
+      if (run.auto) await plBrainstormAllThemes();
+    }
+  } catch (err) {
+    setStatus(`流水线启动失败:${err.message}`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function plBrainstormAllThemes() {
+  const run = plRun();
+  if (!run) return;
+  for (const theme of run.themes) {
+    await plBrainstormSubjects(theme.id);
+  }
+}
+
+// 主题卡片:点击选中/取消(默认全选);editing = 自定义卡片编辑中
+function renderPipelineThemes() {
+  const run = plRun();
+  const list = document.getElementById("pl-themes");
+  const defaultsBox = document.getElementById("pl-defaults");
+  const box = document.getElementById("pl-themes-confirm");
+  if (!run || run.stage !== "themes") {
+    list.replaceChildren();
+    defaultsBox.replaceChildren();
+    box.hidden = true;
+    return;
+  }
+  const items = run.proposedThemes || [];
+  list.replaceChildren(...items.map((theme, index) => {
+    if (theme.editing) {
+      const card = el("li", "pick-card editing");
+      const name = el("input", "", theme.name);
+      name.placeholder = "主题名,如:雪夜村庄";
+      const promptCn = el("input", "", theme.promptCn || "");
+      promptCn.placeholder = "中文画面描述(可选)";
+      const prompt = el("input", "", theme.prompt);
+      prompt.placeholder = "英文生图方向,如:cozy snowy village at night";
+      const save = el("button", "primary", "确定");
+      save.type = "button";
+      save.addEventListener("click", () => {
+        theme.name = name.value.trim();
+        theme.promptCn = promptCn.value.trim();
+        theme.prompt = prompt.value.trim();
+        theme.editing = false;
+        theme.selected = true;
+        renderPipelineThemes();
+      });
+      card.append(name, promptCn, prompt, save);
+      return card;
+    }
+    const card = el("li", theme.selected === false ? "pick-card" : "pick-card selected");
+    card.append(el("p", "card-title", theme.name || "(未命名)"));
+    if (theme.promptCn) card.append(el("p", "card-cn", theme.promptCn));
+    card.append(el("p", "card-en", theme.prompt));
+    card.addEventListener("click", () => {
+      theme.selected = theme.selected === false;
+      renderPipelineThemes();
+    });
+    return card;
+  }));
+  const defaults = (run.defaultThemeCards || []).map((card) => {
+    const node = el("button", "default-card", card.name);
+    node.type = "button";
+    node.title = card.promptCn || card.prompt;
+    node.addEventListener("click", () => {
+      if (!(run.proposedThemes || []).some((t) => t.name === card.name)) {
+        run.proposedThemes.push({ ...card, selected: true });
+        renderPipelineThemes();
+      }
+    });
+    return node;
+  });
+  defaultsBox.replaceChildren(
+    el("span", "hint", "默认卡片(点选加入):"),
+    ...defaults
+  );
+  box.hidden = !items.some((t) => t.selected !== false && t.name && t.prompt);
+}
+
+function plAddCustomTheme() {
+  const run = plRun();
+  if (!run) return;
+  run.proposedThemes = run.proposedThemes || [];
+  run.proposedThemes.push({ name: "", promptCn: "", prompt: "", editing: true, selected: true });
+  renderPipelineThemes();
+}
+
+async function plConfirmThemes() {
+  const run = plRun();
+  const themes = (run.proposedThemes || []).filter(
+    (t) => t.selected !== false && t.name && t.prompt
+  );
+  try {
+    state.pipeline.run = await api(`/api/pipeline/runs/${run.runId}/themes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ themes }),
+    });
+    renderPipeline();
+    setStatus("主题已确认,正在逐主题预填主体…", "busy");
+    await plBrainstormAllThemes();
+    setStatus("主体已按推荐预填,点选卡片后「确认主体」", "ok");
+  } catch (err) {
+    setStatus(`确认主题失败:${err.message}`, "error");
+  }
+}
+
+async function plBrainstormSubjects(themeId) {
+  const run = plRun();
+  if (!run) return;
+  setStatus("正在展开主体…", "busy");
+  try {
+    const result = await api(`/api/pipeline/runs/${run.runId}/subjects/brainstorm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ themeId }),
+    });
+    state.pipeline.subjectsByTheme[themeId] = result.subjects.map((s) => ({
+      ...s,
+      themeId,
+      master: false,
+    }));
+    renderPipelineSubjects();
+    setStatus(
+      result.rejected.length
+        ? `展开完成,${result.rejected.length} 条因违禁词被剔除`
+        : "主体已展开,审核后确认",
+      result.error ? "error" : "ok"
+    );
+  } catch (err) {
+    setStatus(`展开主体失败:${err.message}`, "error");
+  }
+}
+
+function renderPipelineSubjects() {
+  const run = plRun();
+  const box = document.getElementById("pl-subjects");
+  const card = document.getElementById("pl-subjects-card");
+  const confirm = document.getElementById("pl-subjects-confirm");
+  if (!run || run.stage !== "subjects") {
+    box.replaceChildren();
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  const groups = run.themes.map((theme) => {
+    const wrap = el("div", "pl-theme-group");
+    wrap.append(el("h3", "", theme.name));
+    const items = state.pipeline.subjectsByTheme[theme.id] || [];
+    if (!items.length) {
+      const expand = el("button", "", "展开主体");
+      expand.type = "button";
+      expand.addEventListener("click", () => plBrainstormSubjects(theme.id));
+      wrap.append(expand);
+    } else {
+      const grid = el("ul", "card-grid");
+      grid.replaceChildren(...items.map((subject) => {
+        if (subject.editing) {
+          const node = el("li", "pick-card editing");
+          const name = el("input", "", subject.name);
+          name.placeholder = "主体名,如:抱礼物的地精";
+          const promptCn = el("input", "", subject.promptCn || "");
+          promptCn.placeholder = "中文画面描述(可选)";
+          const prompt = el("input", "", subject.prompt);
+          prompt.placeholder = "英文生图提示词";
+          const save = el("button", "primary", "确定");
+          save.type = "button";
+          save.addEventListener("click", () => {
+            subject.name = name.value.trim();
+            subject.promptCn = promptCn.value.trim();
+            subject.prompt = prompt.value.trim();
+            subject.editing = false;
+            subject.selected = true;
+            renderPipelineSubjects();
+          });
+          node.append(name, promptCn, prompt, save);
+          return node;
+        }
+        const node = el("li", subject.selected === false ? "pick-card" : "pick-card selected");
+        node.append(el("p", "card-title", subject.name || "(未命名)"));
+        if (subject.promptCn) node.append(el("p", "card-cn", subject.promptCn));
+        node.append(el("p", "card-en", subject.prompt));
+        node.addEventListener("click", () => {
+          subject.selected = subject.selected === false;
+          renderPipelineSubjects();
+        });
+        return node;
+      }));
+      wrap.append(grid);
+      const actions = el("p", "file-actions");
+      const redo = el("button", "", "重新展开");
+      redo.type = "button";
+      redo.addEventListener("click", () => plBrainstormSubjects(theme.id));
+      const custom = el("button", "", "添加自定义主体");
+      custom.type = "button";
+      custom.addEventListener("click", () => {
+        items.push({ name: "", promptCn: "", prompt: "", editing: true, selected: true, themeId: theme.id, master: false });
+        renderPipelineSubjects();
+      });
+      actions.append(redo, " ", custom);
+      wrap.append(actions);
+    }
+    return wrap;
+  });
+  box.replaceChildren(...groups);
+  const anySelected = Object.values(state.pipeline.subjectsByTheme).some(
+    (bucket) => bucket.filter((s) => s.selected !== false && s.name && s.prompt).length
+  );
+  confirm.hidden = !anySelected;
+}
+
+async function plConfirmSubjects() {
+  const run = plRun();
+  const subjects = [];
+  for (const bucket of Object.values(state.pipeline.subjectsByTheme)) {
+    for (const subject of bucket) {
+      if (subject.selected !== false && subject.name && subject.prompt) {
+        subjects.push(subject);
+      }
+    }
+  }
+  try {
+    state.pipeline.run = await api(`/api/pipeline/runs/${run.runId}/subjects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subjects }),
+    });
+    renderPipeline();
+    setStatus("主体与风格槽就绪,可以量产", "ok");
+  } catch (err) {
+    setStatus(`确认主体失败:${err.message}`, "error");
+  }
+}
+
+const SLOT_STYLE_OPTIONS = [
+  ["watercolor painting style", "水彩"],
+  ["flat vector illustration with clean shapes", "扁平矢量"],
+  ["hand-drawn doodle style with ink outlines", "手绘涂鸦"],
+  ["vintage retro poster style with screen print texture", "复古丝网印"],
+  ["cozy storybook illustration style", "温暖绘本"],
+  ["embroidery stitch texture style", "刺绣纹理"],
+  ["risograph print style with grainy texture", "Riso 印刷"],
+  ["paper cut-out collage style", "剪纸拼贴"],
+  ["block print linocut style", "木刻版画"],
+];
+const SLOT_COMPOSITION_OPTIONS = [
+  ["dense allover repeating layout", "满铺连续"],
+  ["elements arranged in a border around the edges", "边缘环绕"],
+  ["single large central motif with small accents", "单主体居中"],
+  ["scattered playful arrangement across the whole canvas", "散点分布"],
+  ["symmetrical balanced composition", "对称平衡"],
+  ["diagonal dynamic composition", "对角动势"],
+];
+const SLOT_COLOR_OPTIONS = [
+  ["warm red and gold color palette", "暖红金"],
+  ["cool blue and silver color palette", "冷蓝银"],
+  ["soft pastel color palette", "柔和粉彩"],
+  ["high contrast festive color palette", "高对比节日"],
+  ["muted earthy vintage color palette", "泥土复古"],
+  ["candy bright cheerful color palette", "糖果亮色"],
+];
+
+// 示例图(每画风一张,服务端懒生成):{style: url},未就绪时轮询补
+async function loadStyleExamples() {
+  try {
+    const body = await api("/api/pipeline/style-examples");
+    state.pipeline.examples = {};
+    for (const item of body.examples) {
+      if (item.ready) state.pipeline.examples[item.style] = item.url;
+    }
+    if (!body.allReady) {
+      setTimeout(loadStyleExamples, 4000); // 后台还在生成,稍后刷新
+    }
+    renderPipelineMass();
+  } catch (err) {
+    setStatus(`示例图加载失败:${err.message}`, "error");
+  }
+}
+
+function slotCardImage(slot) {
+  const url = state.pipeline.examples && state.pipeline.examples[slot.style];
+  if (!url) return el("p", "hint", "示例图生成中…");
+  const img = document.createElement("img");
+  img.className = "slot-example";
+  img.src = url;
+  img.alt = slot.style;
+  img.loading = "lazy";
+  img.addEventListener("click", () => openLightbox(url, slot.style));
+  return img;
+}
+
+function renderPipelineMass() {
+  const run = plRun();
+  const card = document.getElementById("pl-mass-card");
+  const slotsBox = document.getElementById("pl-slots");
+  const start = document.getElementById("pl-mass-start");
+  const stopButton = document.getElementById("pl-mass-stop");
+  const saveButton = document.getElementById("pl-slots-save");
+  const status = document.getElementById("pl-mass-status");
+  if (!run || run.stage === "themes" || run.stage === "subjects") {
+    card.hidden = true;
+    stopPipelinePoll();
+    return;
+  }
+  card.hidden = false;
+  if (!state.pipeline.examples) loadStyleExamples();
+
+  const running = Boolean(run.massRunning);
+  const finished = run.stage === "done";
+  const slots = run.styleSlots || [];
+
+  // 槽位卡片:点选 + 删除;运行中锁定编辑
+  slotsBox.replaceChildren(
+    el("p", "hint", `风格槽(点卡片选中/取消,可删除或添加;每张主体各出 ${slots.length} 张):`),
+    ...slots.map((slot, index) => {
+      const node = el("li", slot.selected === false ? "slot-card" : "slot-card selected");
+      node.append(slotCardImage(slot));
+      node.append(el("p", "card-title", `${index + 1}·${slot.label || slot.style}`));
+      node.addEventListener("click", () => {
+        if (running) return;
+        slot.selected = slot.selected === false;
+        renderPipelineMass();
+      });
+      if (!running && !finished) {
+        const actions = el("p", "file-actions");
+        const remove = el("button", "danger", "删除");
+        remove.type = "button";
+        remove.addEventListener("click", (event) => {
+          event.stopPropagation();
+          slots.splice(index, 1);
+          renderPipelineMass();
+        });
+        actions.append(remove);
+        node.append(actions);
+      }
+      return node;
+    })
+  );
+  slotsBox.className = "card-grid";
+
+  // 画廊 + 自定义(运行中隐藏)
+  const gallery = document.getElementById("pl-slot-gallery");
+  const custom = document.getElementById("pl-slot-custom");
+  gallery.hidden = running || finished || !state.pipeline.showGallery;
+  custom.hidden = running || finished;
+  if (!running && !finished) {
+    gallery.replaceChildren(
+      ...SLOT_STYLE_OPTIONS.map(([style, label]) => {
+        const used = slots.some((s) => s.style === style && s.selected !== false);
+        const node = el("li", used ? "slot-card dimmed" : "slot-card");
+        node.append(slotCardImage({ style }));
+        node.append(el("p", "card-title", label));
+        node.addEventListener("click", () => {
+          if (used) return;
+          // 构图/色调按列表轮转,保证新槽组合不与前边重复
+          const comp = SLOT_COMPOSITION_OPTIONS[slots.length % SLOT_COMPOSITION_OPTIONS.length][0];
+          const color = SLOT_COLOR_OPTIONS[slots.length % SLOT_COLOR_OPTIONS.length][0];
+          slots.push({ style, composition: comp, color, selected: true });
+          renderPipelineMass();
+        });
+        return node;
+      })
+    );
+  }
+
+  const anySelected = slots.some((s) => s.selected !== false);
+  start.hidden = running || finished || !anySelected;
+  stopButton.hidden = !running;
+  saveButton.hidden = running || finished;
+  saveButton.disabled = !anySelected;
+  status.textContent = finished
+    ? `量产完成 ${run.massSummary ? `${run.massSummary.ok}/${run.massSummary.total}` : ""}${run.massError ? `( ${run.massError})` : ""}`
+    : running
+      ? `量产中…已可点「取消量产」,已完成的保留`
+      : run.massError || "";
+  renderPipelineProgress();
+  if (running) startPipelinePoll();
+}
+
+async function plSaveSlots() {
+  const run = plRun();
+  if (!run) return;
+  const slots = (run.styleSlots || [])
+    .filter((s) => s.selected !== false)
+    .map((s) => ({ style: s.style, composition: s.composition, color: s.color }));
+  try {
+    state.pipeline.run = await api(`/api/pipeline/runs/${run.runId}/slots`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ slots }),
+    });
+    renderPipeline();
+    setStatus(`风格槽已保存(共 ${slots.length} 槽)`, "ok");
+  } catch (err) {
+    setStatus(`保存风格槽失败:${err.message}`, "error");
+  }
+}
+
+function plAddCustomSlot() {
+  const run = plRun();
+  if (!run) return;
+  const style = document.getElementById("pl-slot-style").value;
+  const composition = document.getElementById("pl-slot-comp").value;
+  const color = document.getElementById("pl-slot-color").value;
+  run.styleSlots = run.styleSlots || [];
+  run.styleSlots.push({ style, composition, color, selected: true });
+  renderPipelineMass();
+}
+
+function plToggleSlotGallery() {
+  state.pipeline.showGallery = !state.pipeline.showGallery;
+  renderPipelineMass();
+}
+
+async function plStopMass() {
+  const run = plRun();
+  if (!run) return;
+  const ok = window.confirm("取消量产?\n已生成的图保留,未开始的槽不再跑,可以随时续跑。");
+  if (!ok) return;
+  try {
+    await api(`/api/pipeline/runs/${run.runId}/stop`, { method: "POST" });
+    setStatus("正在停止,稍候…", "busy");
+  } catch (err) {
+    setStatus(`停止失败:${err.message}`, "error");
+  }
+}
+
+function startPipelinePoll() {
+  stopPipelinePoll();
+  state.pipeline.pollTimer = setInterval(async () => {
+    const run = plRun();
+    if (!run) return stopPipelinePoll();
+    try {
+      const fresh = await api(`/api/pipeline/runs/${run.runId}`);
+      state.pipeline.run = fresh;
+      renderPipelineMass();
+      if (!fresh.massRunning) {
+        stopPipelinePoll();
+        if (fresh.stage === "done") {
+          setStatus(
+            `流水线完成:${fresh.massSummary.ok}/${fresh.massSummary.total} 张,已进图库`,
+            fresh.massSummary.ok ? "ok" : "error"
+          );
+          await loadFiles(true);
+        }
+      }
+    } catch (err) {
+      setStatus(`轮询失败:${err.message}`, "error");
+    }
+  }, 2000);
+}
+
+function stopPipelinePoll() {
+  if (state.pipeline.pollTimer !== null) {
+    clearInterval(state.pipeline.pollTimer);
+    state.pipeline.pollTimer = null;
+  }
+}
+
+async function plStartMass() {
+  const run = plRun();
+  if (!run) return;
+  try {
+    await api(`/api/pipeline/runs/${run.runId}/mass`, { method: "POST" });
+    run.massRunning = true;
+    renderPipelineMass();
+    setStatus("量产中,每张十几秒,可切走再回来", "busy");
+  } catch (err) {
+    setStatus(`启动量产失败:${err.message}`, "error");
+  }
+}
+
+function renderPipeline() {
+  renderPipelineThemes();
+  renderPipelineSubjects();
+  renderPipelineMass();
+}
+
 // ---- 图库 ----
 
 async function loadFiles(force = false) {
@@ -884,44 +1478,73 @@ async function loadFiles(force = false) {
 
 function renderFiles() {
   const list = document.getElementById("files-list");
-  if (!state.files.length) {
+  const groupsBox = document.getElementById("files-groups");
+  const files = state.files || [];
+  if (!files.length) {
     list.replaceChildren(el("li", "hint", "还没有生成过图片,去「生成」页跑一张"));
+    groupsBox.replaceChildren();
     return;
   }
-  list.replaceChildren(
-    ...state.files.map((file) => {
-      const card = el("li", "file-card");
+  const themed = files.filter((file) => file.theme);
+  if (state.filesGroup && themed.length) {
+    list.replaceChildren();
+    list.hidden = true;
+    const byTheme = {};
+    for (const file of files) {
+      const key = file.theme || "未分组";
+      (byTheme[key] = byTheme[key] || []).push(file);
+    }
+    groupsBox.replaceChildren(
+      ...Object.entries(byTheme).map(([theme, items]) => {
+        const section = el("div", "file-group");
+        section.append(el("h3", "", `${theme} · ${items.length} 张`));
+        const grid = el("ul", "file-grid");
+        grid.replaceChildren(...items.map(renderFileCard));
+        section.append(grid);
+        return section;
+      })
+    );
+    return;
+  }
+  groupsBox.replaceChildren();
+  list.hidden = false;
+  list.replaceChildren(...files.map(renderFileCard));
+}
 
-      const thumb = document.createElement("img");
-      thumb.className = "thumb";
-      thumb.src = file.url;
-      thumb.alt = file.name;
-      thumb.loading = "lazy";
-      thumb.addEventListener("click", () => openLightbox(file.url, file.name));
-      card.append(thumb);
+function renderFileCard(file) {
+  const card = el("li", "file-card");
 
-      card.append(el("p", "file-name", file.name));
-      card.append(
-        el(
-          "p",
-          "hint",
-          `${file.date} · ${(file.bytes / 1024).toFixed(0)}KB` +
-            (file.width ? ` · ${file.width}×${file.height}` : "")
-        )
-      );
+  const thumb = document.createElement("img");
+  thumb.className = "thumb";
+  thumb.src = file.url;
+  thumb.alt = file.name;
+  thumb.loading = "lazy";
+  thumb.addEventListener("click", () => openLightbox(file.url, file.name));
+  card.append(thumb);
 
-      const actions = el("p", "file-actions");
-      const send = el("button", "", "送入上架");
-      send.type = "button";
-      send.addEventListener("click", () => sendToRun(file.name));
-      const remove = el("button", "danger", "删除");
-      remove.type = "button";
-      remove.addEventListener("click", () => deleteGenFile(file));
-      actions.append(send, " ", remove);
-      card.append(actions);
-      return card;
-    })
-  );
+  card.append(el("p", "file-name", file.name));
+  const meta =
+    `${file.date} · ${(file.bytes / 1024).toFixed(0)}KB` +
+    (file.width ? ` · ${file.width}×${file.height}` : "") +
+    (file.subject ? ` · ${file.subject}${file.slot ? ` #${file.slot}` : ""}` : "");
+  card.append(el("p", "hint", meta));
+
+  const actions = el("p", "file-actions");
+  const send = el("button", "", "送入上架");
+  send.type = "button";
+  send.addEventListener("click", () => sendToRun(file.name));
+  const remove = el("button", "danger", "删除");
+  remove.type = "button";
+  remove.addEventListener("click", () => deleteGenFile(file));
+  actions.append(send, " ", remove);
+  card.append(actions);
+  return card;
+}
+
+function toggleFilesGroup() {
+  state.filesGroup = !state.filesGroup;
+  document.getElementById("files-group").textContent = state.filesGroup ? "平铺显示" : "按主题分组";
+  renderFiles();
 }
 
 async function deleteGenFile(file) {
@@ -1347,6 +1970,10 @@ function bind() {
   document.getElementById("theme").addEventListener("click", toggleTheme);
   document.getElementById("gen-submit").addEventListener("click", doGenerate);
   document.getElementById("gen-prompt-save").addEventListener("click", saveCurrentPrompt);
+  document.getElementById("gen-prompt").addEventListener("input", updateGenCharcount);
+  renderGenExamples();
+  updateGenCharcount();
+  renderGenStyleChips();
   document.getElementById("ref-file").addEventListener("change", (event) => {
     const file = event.target.files && event.target.files[0];
     if (file) uploadRefImage(file);
@@ -1356,6 +1983,32 @@ function bind() {
     if (event.target.value) document.getElementById("gen-prompt").value = event.target.value;
   });
   document.getElementById("files-refresh").addEventListener("click", () => loadFiles(true));
+  document.getElementById("files-group").addEventListener("click", toggleFilesGroup);
+  document.getElementById("pl-start").addEventListener("click", plStart);
+  document.getElementById("pl-theme-custom").addEventListener("click", plAddCustomTheme);
+  document.getElementById("pl-themes-confirm").addEventListener("click", plConfirmThemes);
+  document.getElementById("pl-subjects-confirm").addEventListener("click", plConfirmSubjects);
+  document.getElementById("pl-mass-start").addEventListener("click", plStartMass);
+  document.getElementById("pl-mass-stop").addEventListener("click", plStopMass);
+  document.getElementById("pl-slots-save").addEventListener("click", plSaveSlots);
+  document.getElementById("pl-slot-gallery-toggle").addEventListener("click", plToggleSlotGallery);
+  document.getElementById("pl-slot-custom-add").addEventListener("click", plAddCustomSlot);
+  for (const [id, options] of [
+    ["pl-slot-style", SLOT_STYLE_OPTIONS],
+    ["pl-slot-comp", SLOT_COMPOSITION_OPTIONS],
+    ["pl-slot-color", SLOT_COLOR_OPTIONS],
+  ]) {
+    document.getElementById(id).replaceChildren(
+      ...options.map(([value, label]) => {
+        const option = el("option", "", label);
+        option.value = value;
+        return option;
+      })
+    );
+  }
+  document.getElementById("pl-seed-pick").addEventListener("change", (event) => {
+    if (event.target.value) document.getElementById("pl-seed").value = event.target.value;
+  });
   document.getElementById("add-provider").addEventListener("click", addProvider);
   document.getElementById("save-providers").addEventListener("click", saveProviders);
   document.getElementById("login-save").addEventListener("click", saveLogin);

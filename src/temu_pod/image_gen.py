@@ -96,22 +96,31 @@ class OpenAIGenerator:
     """gpt-image-1:OpenAI 兼容的 /images/generations 接口。
 
     参考图裂变走 image 参数(base64 字符串)。gpt-image-1 只有 1024x1024 /
-    1536x1024 / 1024x1536 三档,没有 2K:选 2K 直接拒绝。
+    1536x1024 / 1024x1536 三档,没有 2K;比例只支持 1:1 / 3:2 / 2:3。
     """
 
-    size = "1536x1024"
-    expected_size = (1536, 1024)
+    # (tier, ratio) → (gpt-image-1 size, 交付尺寸)
+    _SIZES = {
+        ("1K", "1:1"): ("1024x1024", (1024, 1024)),
+        ("1K", "3:2"): ("1536x1024", (1536, 1024)),
+        ("1K", "2:3"): ("1024x1536", (1024, 1536)),
+    }
 
-    def __init__(self, provider: ImageProvider, tier: str = "1K") -> None:
-        if tier != "1K":
-            raise ValueError("gpt-image-1 只支持 1536x1024,没有 2K 档")
+    def __init__(self, provider: ImageProvider, tier: str = "1K", ratio: str = "3:2") -> None:
+        key = (tier, ratio)
+        if key not in self._SIZES:
+            raise ValueError(
+                f"gpt-image-1 只支持 1K 档的 1:1 / 3:2 / 2:3(收到 {tier} {ratio})"
+            )
+        self._size, self.expected_size = self._SIZES[key]
+        self.size = f"{self.expected_size[0]}x{self.expected_size[1]}"
         self.config = provider
 
     def generate(self, prompt: str, ref_b64: str | None = None) -> GenerateResult:
         payload: dict = {
             "model": self.config.model,
             "prompt": prompt,
-            "size": SIZE,
+            "size": self._size,
             "quality": QUALITY,
             "background": BACKGROUND,
             "n": 1,
@@ -129,21 +138,24 @@ class OpenAIGenerator:
 class AgnesGenerator:
     """agnes-image-2.x-flash:端点兼容,但没有 background/quality 参数。
 
-    尺寸走档位 + 宽高比(文档保证输出尺寸)。注意 agnes 的 1K 3:2 原生只有
-    1248x832(实测:请求 1536x1024 会被标准化成 1248x832),要交 1536x1024 的
-    成品只能本地 Lanczos 放大 1.23 倍,代价可控。
+    尺寸 = 档位(1K/2K)× 宽高比(文档尺寸表保证输出)。1K 的 3:2 沿用老约定:
+    平台原生 1248x832,本地放大交付 1536x1024;其余比例交付平台原生尺寸。
     response_format 必须放 extra_body 内部(顶层会报错):文生图用 return_base64
     拿图,图生图(base64 输出)用 extra_body.response_format = "b64_json"。
     文档建议超时 60-360s,这里放到 300s。
     """
 
-    # 档位 → (请求载荷, 平台实际输出, 交付尺寸)
-    _TIERS = {
-        "1K": ({"size": "1K", "ratio": "3:2"}, (1248, 832), (1536, 1024)),
-        "2K": ({"size": "2K", "ratio": "3:2"}, (2496, 1664), (2496, 1664)),
-    }
+    RATIOS = ("1:1", "3:4", "4:3", "16:9", "9:16", "2:3", "3:2", "21:9")
 
-    def __init__(self, provider: ImageProvider, tier: str = "1K") -> None:
+    # 档位 + 比例 → 平台原生输出(文档尺寸表;2K 是 1K 的 2 倍)
+    _RAW_1K = {
+        "1:1": (1024, 1024), "3:4": (864, 1152), "4:3": (1152, 864),
+        "16:9": (1312, 736), "9:16": (736, 1312), "2:3": (832, 1248),
+        "3:2": (1248, 832), "21:9": (1568, 672),
+    }
+    _DELIVER_OVERRIDE = {("1K", "3:2"): (1536, 1024)}  # 老约定,不动
+
+    def __init__(self, provider: ImageProvider, tier: str = "1K", ratio: str = "3:2") -> None:
         self.config = provider
         if self.config.model == "agnes-image-2.0-flash":
             # 2.0 没有档位参数,只认精确尺寸(1536x1024 是非标档,可能被标准化,待实测)
@@ -152,13 +164,15 @@ class AgnesGenerator:
             self._raw_size = (1536, 1024)
             self.expected_size = (1536, 1024)
             return
-        if tier not in self._TIERS:
-            raise ValueError(f"agnes 不支持的尺寸档位:{tier}")
-        size_payload, raw_size, final_size = self._TIERS[tier]
-        self.size = f"{final_size[0]}x{final_size[1]}"
-        self._size_payload = size_payload
-        self._raw_size = raw_size
-        self.expected_size = final_size
+        if tier not in ("1K", "2K") or ratio not in self.RATIOS:
+            raise ValueError(f"agnes 不支持的尺寸:{tier} {ratio}")
+        raw = self._RAW_1K[ratio]
+        if tier == "2K":
+            raw = (raw[0] * 2, raw[1] * 2)
+        self._size_payload = {"size": tier, "ratio": ratio}
+        self._raw_size = raw
+        self.expected_size = self._DELIVER_OVERRIDE.get((tier, ratio), raw)
+        self.size = f"{self.expected_size[0]}x{self.expected_size[1]}"
 
     def generate(self, prompt: str, ref_b64: str | None = None) -> GenerateResult:
         payload: dict = {
@@ -200,12 +214,14 @@ class AgnesGenerator:
         return out.getvalue()
 
 
-def make_generator(provider: ImageProvider, tier: str = "1K"):
-    """按名字/域名挑 generator;都不像就当 OpenAI 兼容处理。tier: "1K" / "2K"。"""
+def make_generator(
+    provider: ImageProvider, tier: str = "1K", ratio: str = "3:2"
+):
+    """按名字/域名挑 generator;都不像就当 OpenAI 兼容处理。tier: 1K/2K;ratio: 见 AgnesGenerator.RATIOS。"""
     marker = f"{provider.name} {provider.base_url}".lower()
     if "agnes" in marker:
-        return AgnesGenerator(provider, tier)
-    return OpenAIGenerator(provider, tier)
+        return AgnesGenerator(provider, tier, ratio)
+    return OpenAIGenerator(provider, tier, ratio)
 
 
 # ---------------------------------------------------------------------------
@@ -251,19 +267,123 @@ FULL_BLEED_MODIFIER = (
     "full bleed, no empty background, no border margin"
 )
 
+# 硬约束(2026-11-25 定):所有产出必须 2D 平面,严禁 3D/浮雕/立体效果。
+# 凡是最终发给图像模型的 prompt 都必须带上它:slot_prompt / vary_prompt /
+# 服务端单发与示例图。不放 generator 里是为了让 manifest 记录的就是实际发送版。
+FLAT_2D_MODIFIER = (
+    "flat 2D illustration, strictly no 3D render, no embossing, "
+    "no relief effect, no realistic depth, no drop shadow"
+)
 
-def vary_prompt(prompt: str, full_bleed: bool = False, rng: random.Random | None = None) -> str:
-    """给 prompt 注入随机风格/构图/色调修饰词,让同批生成的图差异化。"""
+
+def vary_prompt(
+    prompt: str,
+    full_bleed: bool = False,
+    rng: random.Random | None = None,
+    style: str | None = None,
+) -> str:
+    """给 prompt 注入风格/构图/色调修饰词,让同批生成的图差异化。
+
+    style 指定时固定画风(构图/色调仍随机),用于生成页的「风格点选」。
+    """
     chooser = rng or random
     parts = [
         prompt.strip(),
-        chooser.choice(STYLE_MODIFIERS),
+        style if style is not None else chooser.choice(STYLE_MODIFIERS),
         chooser.choice(COMPOSITION_MODIFIERS),
         chooser.choice(COLOR_MODIFIERS),
     ]
     if full_bleed:
         parts.append(FULL_BLEED_MODIFIER)
+    parts.append(FLAT_2D_MODIFIER)
     return ", ".join(part for part in parts if part)
+
+
+# ---------------------------------------------------------------------------
+# 文本模型(chat/completions):流水线 brainstorm 用,与图像同一个 provider/key。
+# 不依赖 response_format 参数(各家支持参差),让模型「只输出 JSON」后从
+# 回复里抠 JSON 块,兼容性最好。
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ChatResult:
+    ok: bool
+    content: str = ""
+    error: str = ""
+
+
+def chat_completion(
+    provider: ImageProvider,
+    messages: list[dict],
+    timeout: float = 60.0,
+    images: list[str] | None = None,
+) -> ChatResult:
+    """images: Data URI 列表(OpenAI 多模态格式),放在最后一条 user 消息里。
+
+    agnes-3.0 是多模态;不支持的 relay 会在调用时报错,上层按 brainstorm
+    失败透出原因。
+    """
+    payload_messages = [dict(m) for m in messages]
+    if images:
+        last = payload_messages[-1]
+        content: list[dict] = [{"type": "text", "text": str(last.get("content") or "")}]
+        content.extend(
+            {"type": "image_url", "image_url": {"url": uri}} for uri in images
+        )
+        last["content"] = content
+    payload = {
+        "model": provider.effective_chat_model,
+        "messages": payload_messages,
+        "temperature": 0.9,
+    }
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            response = httpx.post(
+                f"{provider.base_url.rstrip('/')}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {provider.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=timeout,
+            )
+        except httpx.HTTPError as exc:
+            return ChatResult(False, error=f"网络错误:{exc}")
+        if response.status_code == 200:
+            try:
+                content = response.json()["choices"][0]["message"]["content"]
+            except (ValueError, KeyError, IndexError, TypeError):
+                return ChatResult(False, error="chat 响应结构不合法")
+            return ChatResult(True, content=str(content))
+        if response.status_code == 429 and attempts <= RATE_LIMIT_RETRIES:
+            retry_after = int(response.headers.get("Retry-After", "10"))
+            time.sleep(retry_after)
+            continue
+        return ChatResult(
+            False, error=f"HTTP {response.status_code}:{_parse_error(response)}"
+        )
+
+
+def extract_json(content: str):
+    """从模型回复里抠第一个 JSON 数组/对象;抠不到返回 None。
+
+    模型常在 JSON 外面裹废话(「好的,这是结果:」),直接 json.loads 会炸。
+    """
+    if not isinstance(content, str) or not content.strip():
+        return None
+    text = content.strip()
+    for opener, closer in (("[", "]"), ("{", "}")):
+        start = text.find(opener)
+        end = text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start : end + 1])
+            except ValueError:
+                continue
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -400,25 +520,45 @@ def list_files(root: Path) -> list[dict]:
     """递归列出产物(新日期在前、同日期编号大的在前),带尺寸方便前端排版。
 
     只认 yyyymmdd 日期目录;_archive 和 _refs 不在图库里出现。
+    manifest 里有标签记录(pipeline/theme/subject/slot)的,按文件名合并到文件上。
     """
     files: list[dict] = []
     if not root.is_dir():
         return files
-    for path in sorted(root.glob("*/*.png")):
-        if not re.fullmatch(r"\d{8}", path.parent.name):
+    for day_dir in sorted(root.iterdir()):
+        if not (day_dir.is_dir() and re.fullmatch(r"\d{8}", day_dir.name)):
             continue
-        record = {
-            "date": path.parent.name,
-            "name": path.name,
-            "url": f"/api/gen-files/{path.parent.name}/{path.name}",
-            "bytes": path.stat().st_size,
-        }
-        try:
-            with Image.open(path) as image:
-                record["width"], record["height"] = image.size
-        except Exception:
-            pass
-        files.append(record)
+        tags_by_file: dict[str, dict] = {}
+        manifest_path = day_dir / "manifest.json"
+        if manifest_path.is_file():
+            try:
+                rows = json.loads(manifest_path.read_text("utf-8"))
+            except (OSError, ValueError):
+                rows = []
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and row.get("file"):
+                    tags_by_file.setdefault(
+                        str(row["file"]),
+                        {
+                            key: row.get(key)
+                            for key in ("pipeline", "theme", "subject", "slot")
+                            if row.get(key) is not None
+                        },
+                    )
+        for path in sorted(day_dir.glob("*.png")):
+            record = {
+                "date": day_dir.name,
+                "name": path.name,
+                "url": f"/api/gen-files/{day_dir.name}/{path.name}",
+                "bytes": path.stat().st_size,
+            }
+            record.update(tags_by_file.get(path.name, {}))
+            try:
+                with Image.open(path) as image:
+                    record["width"], record["height"] = image.size
+            except Exception:
+                pass
+            files.append(record)
     files.sort(key=lambda item: (item["date"], item["name"]), reverse=True)
     return files
 

@@ -54,6 +54,8 @@ class ImageProvider:
     """AI 图案生成服务商。按多家设计:现在只接 OpenAI,加 Gemini/fal 只加配置。
 
     api_key 只存在本地 settings.db,绝不外传;enabled=False 的留在库里但不参与选择。
+    chat_model 是可选的文本模型(brainstorm 用):agnes 与图像同一个 key,
+    默认 agnes-3.0-flash(2.0 免费档实测不稳);OpenAI 兼容 relay 填自家的文本模型名。
     """
 
     name: str
@@ -61,6 +63,21 @@ class ImageProvider:
     model: str = "gpt-image-1"
     api_key: str = ""
     enabled: bool = True
+    chat_model: str = ""
+
+    @property
+    def effective_chat_model(self) -> str:
+        # agnes-2.0-flash 免费档不稳(实测 429/500),3.0 可用且更新
+        return self.chat_model or "agnes-3.0-flash"
+
+
+@dataclass(frozen=True)
+class GenTheme:
+    """主题库条目:持久资产,LLM brainstorm 与手写主题同库。"""
+
+    id: int
+    name: str
+    prompt: str
 
 
 @dataclass(frozen=True)
@@ -70,6 +87,8 @@ class AppConfig:
     image_providers: tuple[ImageProvider, ...] = ()
     # 常用提示词:生成页一键填入,纯本地配置
     gen_prompts: tuple[str, ...] = ()
+    # 主题库:流水线的持久资产
+    gen_themes: tuple[GenTheme, ...] = ()
 
     def provider_for(self, name: str) -> ImageProvider | None:
         for provider in self.image_providers:
@@ -122,10 +141,15 @@ class AppConfig:
                     "model": provider.model,
                     "apiKey": provider.api_key,
                     "enabled": provider.enabled,
+                    "chatModel": provider.chat_model,
                 }
                 for provider in self.image_providers
             ],
             "genPrompts": list(self.gen_prompts),
+            "genThemes": [
+                {"id": theme.id, "name": theme.name, "prompt": theme.prompt}
+                for theme in self.gen_themes
+            ],
         }
 
     @classmethod
@@ -173,7 +197,29 @@ class AppConfig:
             categories=tuple(categories),
             image_providers=cls._image_providers_from(data.get("imageProviders")),
             gen_prompts=cls._gen_prompts_from(data.get("genPrompts")),
+            gen_themes=cls._gen_themes_from(data.get("genThemes")),
         )
+
+    @staticmethod
+    def _gen_themes_from(data: object) -> tuple[GenTheme, ...]:
+        if not isinstance(data, list):
+            return ()
+        themes: list[GenTheme] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            theme_id = _as_int(item.get("id"))
+            name = item.get("name")
+            if theme_id is None or not isinstance(name, str) or not name.strip():
+                continue
+            themes.append(
+                GenTheme(
+                    id=theme_id,
+                    name=name.strip(),
+                    prompt=str(item.get("prompt") or ""),
+                )
+            )
+        return tuple(themes)
 
     @staticmethod
     def _gen_prompts_from(data: object) -> tuple[str, ...]:
@@ -200,6 +246,7 @@ class AppConfig:
             model = item.get("model")
             api_key = item.get("apiKey")
             enabled = item.get("enabled")
+            chat_model = item.get("chatModel")
             providers.append(
                 ImageProvider(
                     name=name.strip(),
@@ -207,6 +254,7 @@ class AppConfig:
                     model=model if isinstance(model, str) and model else ImageProvider.model,
                     api_key=api_key if isinstance(api_key, str) else "",
                     enabled=enabled is not False,
+                    chat_model=chat_model if isinstance(chat_model, str) else "",
                 )
             )
         return tuple(providers)
@@ -292,6 +340,18 @@ def validate_config(config: AppConfig) -> list[str]:
             problems.append(f"常用提示词超长(>500 字):{prompt[:30]}…")
     if len(config.gen_prompts) > 100:
         problems.append("常用提示词最多 100 条")
+
+    seen_theme_ids: set[int] = set()
+    seen_theme_names: set[str] = set()
+    for theme in config.gen_themes:
+        if not theme.name.strip():
+            problems.append(f"主题 id={theme.id} 缺少名称")
+        if theme.id in seen_theme_ids:
+            problems.append(f"主题 id 重复:{theme.id}")
+        seen_theme_ids.add(theme.id)
+        if theme.name in seen_theme_names:
+            problems.append(f"主题名称重复:{theme.name}")
+        seen_theme_names.add(theme.name)
 
     return problems
 
