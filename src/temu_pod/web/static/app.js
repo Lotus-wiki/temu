@@ -1145,6 +1145,25 @@ function renderBucketTable() {
       return tr;
     })
   );
+  renderBucketSummary();
+}
+
+// 当前生效的翼配置摘要:启用翼 + 权重 + 归一化后的实际占比
+function renderBucketSummary() {
+  const node = document.getElementById("pl-bucket-summary");
+  if (!node) return;
+  const active = (state.buckets || []).filter(
+    (b) => b.enabled !== false && Number(b.weight) > 0
+  );
+  if (!active.length) {
+    node.textContent = "当前没有启用的翼(保存后这里显示生效配置)";
+    return;
+  }
+  const total = active.reduce((sum, b) => sum + Number(b.weight), 0);
+  const parts = active.map(
+    (b) => `${b.name} ${b.weight}%(≈${Math.round((Number(b.weight) / total) * 100)}%)`
+  );
+  node.textContent = `当前生效 ${active.length} 翼:${parts.join(" · ")}`;
 }
 
 function addBucket() {
@@ -2240,6 +2259,19 @@ function bind() {
   document.getElementById("pl-start-free").addEventListener("click", plStart);
   document.getElementById("pl-buckets-save").addEventListener("click", saveBuckets);
   document.getElementById("pl-bucket-add").addEventListener("click", addBucket);
+  document.getElementById("pl-buckets").addEventListener("input", () => {
+    // 输入只改 DOM,先把值同步回 state 再刷新摘要
+    for (const row of document.querySelectorAll("#pl-buckets tr")) {
+      const bucket = state.buckets[Number(row.dataset.index)];
+      if (!bucket) continue;
+      for (const input of row.querySelectorAll("input[data-field]")) {
+        if (input.dataset.field === "enabled") bucket.enabled = input.checked;
+        else if (input.dataset.field === "weight") bucket.weight = Number(input.value) || 0;
+        else bucket[input.dataset.field] = input.value;
+      }
+    }
+    renderBucketSummary();
+  });
   for (const radio of document.querySelectorAll('input[name="pl-mode"]')) {
     radio.addEventListener("change", renderPlMode);
   }

@@ -2352,3 +2352,11 @@ def test_static_files_sent_with_no_cache(web):
     for path in ("/", "/static/app.js", "/static/app.css"):
         response = httpx.get(f"{web.base}{path}")
         assert response.headers.get("cache-control") == "no-cache", path
+
+
+def test_frontend_bucket_summary():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "renderBucketSummary" in source
+    assert "当前生效" in source
+    assert 'id="pl-bucket-summary"' in html
