@@ -291,17 +291,23 @@ def vary_prompt(
     full_bleed: bool = False,
     rng: random.Random | None = None,
     style: str | None = None,
+    pools: dict | None = None,
 ) -> str:
     """给 prompt 注入风格/构图/色调修饰词,让同批生成的图差异化。
 
     style 指定时固定画风(构图/色调仍随机),用于生成页的「风格点选」。
+    pools 是生效词库({"styles"/"compositions"/"colors": [(en, cn)...]}),
+    默认用内置词库。
     """
     chooser = rng or random
+    styles = [en for en, _ in pools["styles"]] if pools else STYLE_MODIFIERS
+    compositions = [en for en, _ in pools["compositions"]] if pools else COMPOSITION_MODIFIERS
+    colors = [en for en, _ in pools["colors"]] if pools else COLOR_MODIFIERS
     parts = [
         prompt.strip(),
-        style if style is not None else chooser.choice(STYLE_MODIFIERS),
-        chooser.choice(COMPOSITION_MODIFIERS),
-        chooser.choice(COLOR_MODIFIERS),
+        style if style is not None else chooser.choice(styles),
+        chooser.choice(compositions),
+        chooser.choice(colors),
     ]
     if full_bleed:
         parts.append(FULL_BLEED_MODIFIER)

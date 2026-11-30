@@ -81,6 +81,14 @@ class GenTheme:
 
 
 @dataclass(frozen=True)
+class SlotTerm:
+    """槽位词库条目:英文进 prompt,中文做展示标签。"""
+
+    en: str
+    cn: str = ""
+
+
+@dataclass(frozen=True)
 class BucketConfig:
     """内容翼:流水线 Stage 1 按权重把主题分配到各翼。
 
@@ -121,6 +129,10 @@ class AppConfig:
     gen_themes: tuple[GenTheme, ...] = ()
     # 内容翼配置;空元组 = 用内置默认 10 翼
     gen_buckets: tuple[BucketConfig, ...] = ()
+    # 槽位词库(画风/构图/色彩);空元组 = 用内置默认词库
+    gen_styles: tuple[SlotTerm, ...] = ()
+    gen_compositions: tuple[SlotTerm, ...] = ()
+    gen_colors: tuple[SlotTerm, ...] = ()
 
     def provider_for(self, name: str) -> ImageProvider | None:
         for provider in self.image_providers:
@@ -182,6 +194,9 @@ class AppConfig:
                 {"id": theme.id, "name": theme.name, "prompt": theme.prompt}
                 for theme in self.gen_themes
             ],
+            "genStyles": [{"en": t.en, "cn": t.cn} for t in self.gen_styles],
+            "genCompositions": [{"en": t.en, "cn": t.cn} for t in self.gen_compositions],
+            "genColors": [{"en": t.en, "cn": t.cn} for t in self.gen_colors],
             "genBuckets": [
                 {
                     "code": b.code,
@@ -241,6 +256,9 @@ class AppConfig:
             gen_prompts=cls._gen_prompts_from(data.get("genPrompts")),
             gen_themes=cls._gen_themes_from(data.get("genThemes")),
             gen_buckets=cls._gen_buckets_from(data.get("genBuckets")),
+            gen_styles=cls._slot_terms_from(data.get("genStyles")),
+            gen_compositions=cls._slot_terms_from(data.get("genCompositions")),
+            gen_colors=cls._slot_terms_from(data.get("genColors")),
         )
 
     @staticmethod
@@ -273,6 +291,20 @@ class AppConfig:
             if isinstance(item, str) and item.strip():
                 prompts.append(item.strip())
         return tuple(prompts)
+
+    @staticmethod
+    def _slot_terms_from(data: object) -> tuple[SlotTerm, ...]:
+        if not isinstance(data, list):
+            return ()
+        terms: list[SlotTerm] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            en = str(item.get("en") or "").strip()
+            if not en:
+                continue
+            terms.append(SlotTerm(en=en, cn=str(item.get("cn") or "").strip()))
+        return tuple(terms)
 
     @staticmethod
     def _gen_buckets_from(data: object) -> tuple[BucketConfig, ...]:
@@ -407,6 +439,23 @@ def validate_config(config: AppConfig) -> list[str]:
             problems.append(f"常用提示词超长(>500 字):{prompt[:30]}…")
     if len(config.gen_prompts) > 100:
         problems.append("常用提示词最多 100 条")
+
+    for kind, terms in (
+        ("画风", config.gen_styles),
+        ("构图", config.gen_compositions),
+        ("色彩", config.gen_colors),
+    ):
+        if not terms:
+            continue  # 空 = 用内置默认
+        seen_en: set[str] = set()
+        for term in terms:
+            if not term.en.strip():
+                problems.append(f"槽位词库{kind}里有空英文词条")
+            if term.en in seen_en:
+                problems.append(f"槽位词库{kind}英文重复:{term.en[:40]}")
+            seen_en.add(term.en)
+        if len(terms) > 30:
+            problems.append(f"槽位词库{kind}最多 30 条")
 
     seen_bucket_codes: set[str] = set()
     for bucket in config.gen_buckets:

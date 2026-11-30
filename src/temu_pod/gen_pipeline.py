@@ -73,13 +73,43 @@ COLOR_LABELS = {
 }
 
 
-def slot_label(slot: dict[str, str]) -> str:
+def default_pools() -> dict[str, list[tuple[str, str]]]:
+    """内置默认词库(词库 2.0),带中文标签。"""
+    return {
+        "styles": [(en, STYLE_LABELS[en]) for en in image_gen.STYLE_MODIFIERS],
+        "compositions": [(en, COMPOSITION_LABELS[en]) for en in image_gen.COMPOSITION_MODIFIERS],
+        "colors": [(en, COLOR_LABELS[en]) for en in image_gen.COLOR_MODIFIERS],
+    }
+
+
+def active_pools(config) -> dict[str, list[tuple[str, str]]]:
+    """当前生效的词库:settings 里自定义了就用自定义,否则用内置默认。"""
+    pools = default_pools()
+    for key, terms in (
+        ("styles", config.gen_styles),
+        ("compositions", config.gen_compositions),
+        ("colors", config.gen_colors),
+    ):
+        if terms:
+            pools[key] = [(t.en, t.cn or t.en) for t in terms]
+    return pools
+
+
+def slot_label(slot: dict[str, str], pools: dict | None = None) -> str:
     """风格槽的中文展示名,如「水彩画风 · 满铺连续 · 暖红金」。"""
+    if pools is None:
+        labels = {"style": STYLE_LABELS, "composition": COMPOSITION_LABELS, "color": COLOR_LABELS}
+    else:
+        labels = {
+            "style": dict(pools["styles"]),
+            "composition": dict(pools["compositions"]),
+            "color": dict(pools["colors"]),
+        }
     return " · ".join(
         [
-            f"{STYLE_LABELS.get(slot['style'], slot['style'])}画风",
-            COMPOSITION_LABELS.get(slot["composition"], slot["composition"]),
-            COLOR_LABELS.get(slot["color"], slot["color"]),
+            f"{labels['style'].get(slot['style'], slot['style'])}画风",
+            labels["composition"].get(slot["composition"], slot["composition"]),
+            labels["color"].get(slot["color"], slot["color"]),
         ]
     )
 
@@ -462,7 +492,7 @@ color 候选:{colors}
 只输出 JSON 数组,不要其他文字。"""
 
 
-def build_slots(provider: ImageProvider, run: dict) -> list[dict[str, str]]:
+def build_slots(provider: ImageProvider, run: dict, pools: dict | None = None) -> list[dict[str, str]]:
     names = "、".join(t["name"] for t in run["themes"]) or run.get("seed", "")
     messages = [
         {
@@ -470,26 +500,31 @@ def build_slots(provider: ImageProvider, run: dict) -> list[dict[str, str]]:
             "content": _SLOT_PROMPT.format(
                 themes=names,
                 count=SLOT_COUNT,
-                styles="; ".join(image_gen.STYLE_MODIFIERS),
-                compositions="; ".join(image_gen.COMPOSITION_MODIFIERS),
-                colors="; ".join(image_gen.COLOR_MODIFIERS),
+                styles="; ".join(image_gen.STYLE_MODIFIERS if pools is None else [en for en, _ in pools["styles"]]),
+                compositions="; ".join(image_gen.COMPOSITION_MODIFIERS if pools is None else [en for en, _ in pools["compositions"]]),
+                colors="; ".join(image_gen.COLOR_MODIFIERS if pools is None else [en for en, _ in pools["colors"]]),
             ),
         }
     ]
     slots: list[dict[str, str]] | None = None
     result = image_gen.chat_completion(provider, messages)
     if result.ok:
-        slots = _normalize_slots(image_gen.extract_json(result.content))
+        slots = _normalize_slots(image_gen.extract_json(result.content), pools)
     if slots is None:
         slots = [dict(slot) for slot in GLOBAL_SLOTS]
     run["styleSlots"] = slots
     return slots
 
 
-def _normalize_slots(data: Any) -> list[dict[str, str]] | None:
-    """LLM 配槽:成员必须在内置词库内、style 互不相同、恰好 6 个,否则 None 走兜底。"""
+def _normalize_slots(data: Any, pools: dict | None = None) -> list[dict[str, str]] | None:
+    """LLM 配槽:成员必须在生效词库内、style 互不相同、恰好 6 个,否则 None 走兜底。"""
     if not isinstance(data, list) or len(data) < SLOT_COUNT:
         return None
+    member = _PICK_MEMBER if pools is None else {
+        "style": [en for en, _ in pools["styles"]],
+        "composition": [en for en, _ in pools["compositions"]],
+        "color": [en for en, _ in pools["colors"]],
+    }
     seen_styles: set[str] = set()
     slots = []
     for item in data[:SLOT_COUNT]:
@@ -498,7 +533,7 @@ def _normalize_slots(data: Any) -> list[dict[str, str]] | None:
         slot = {}
         for key in ("style", "composition", "color"):
             value = str(item.get(key) or "")
-            if value not in _PICK_MEMBER[key]:
+            if value not in member[key]:
                 return None  # 成员越库:整体判失败,兜底更稳
             slot[key] = value
         if slot["style"] in seen_styles:
@@ -531,10 +566,15 @@ def slot_prompt(subject: dict, slot: dict[str, str]) -> str:
     return ", ".join(part for part in parts if part)
 
 
-def normalize_slots_input(data: object) -> list[dict[str, str]] | None:
-    """前端保存风格槽:成员必须在内置词库内,1-12 个,否则 None(拒绝)。"""
+def normalize_slots_input(data: object, pools: dict | None = None) -> list[dict[str, str]] | None:
+    """前端保存风格槽:成员必须在生效词库内,1-12 个,否则 None(拒绝)。"""
     if not isinstance(data, list) or not (1 <= len(data) <= 12):
         return None
+    member = _PICK_MEMBER if pools is None else {
+        "style": [en for en, _ in pools["styles"]],
+        "composition": [en for en, _ in pools["compositions"]],
+        "color": [en for en, _ in pools["colors"]],
+    }
     out: list[dict[str, str]] = []
     for item in data:
         if not isinstance(item, dict):
@@ -542,7 +582,7 @@ def normalize_slots_input(data: object) -> list[dict[str, str]] | None:
         slot: dict[str, str] = {}
         for key in ("style", "composition", "color"):
             value = str(item.get(key) or "")
-            if value not in _PICK_MEMBER[key]:
+            if value not in member[key]:
                 return None
             slot[key] = value
         out.append(slot)
@@ -550,9 +590,11 @@ def normalize_slots_input(data: object) -> list[dict[str, str]] | None:
 
 
 def style_example_name(style: str) -> str:
-    """示例图文件名:词库序号 + slug,如 0-watercolor-painting-style.png。"""
-    index = image_gen.STYLE_MODIFIERS.index(style)
-    return f"{index}-{image_gen.slugify(style, 'style')}.png"
+    """示例图文件名:默认词库用序号,自定义画风用 x- 前缀。"""
+    if style in image_gen.STYLE_MODIFIERS:
+        index = image_gen.STYLE_MODIFIERS.index(style)
+        return f"{index}-{image_gen.slugify(style, 'style')}.png"
+    return f"x-{image_gen.slugify(style, 'style')}.png"
 
 
 def style_example_prompt(style: str) -> str:

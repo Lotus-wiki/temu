@@ -31,6 +31,8 @@ const state = {
   refSelected: null,  // 选中的参考图名字;null = 纯文生图
   refImagesLoaded: false,
   genStyle: "random",
+  slotPools: null,
+  slotPoolsLoaded: false,
   buckets: null,
   bucketsLoaded: false,
   pipeline: { run: null, pollTimer: null, subjectsByTheme: {}, examples: null, showGallery: false },
@@ -120,6 +122,7 @@ function showTab(name) {
   if (name === "config" && state.config === null) loadConfig();
   if (name === "gen" && !state.providersLoaded) loadProviders();
   if (name === "gen" && !state.genPromptsLoaded) loadGenPrompts();
+  if ((name === "gen" || name === "pipeline" || name === "config") && !state.slotPoolsLoaded) loadSlotPools();
   if (name === "gen" && !state.refImagesLoaded) loadRefImages();
   if (name === "pipeline" && !state.genPromptsLoaded) loadGenPrompts();
   if (name === "pipeline" && !state.refImagesLoaded) loadRefImages();
@@ -615,7 +618,8 @@ function updateGenCharcount() {
 
 function renderGenStyleChips() {
   const box = document.getElementById("gen-style-chips");
-  const chips = [["random", "随机变体"], ...SLOT_STYLE_OPTIONS];
+  if (!box) return;
+  const chips = [["random", "随机变体"], ...poolOptions("styles").map((t) => [t.en, t.cn || t.en])];
   box.replaceChildren(
     ...chips.map(([value, label]) => {
       const chip = el(
@@ -948,6 +952,127 @@ async function saveLogin() {
     loadLogin();
   } catch (err) {
     setStatus(`登录失败:${err.message}`, "error");
+  }
+}
+
+// ---- 槽位词库(配置页编辑 + 生成页/流水线共用) ----
+
+async function loadSlotPools() {
+  try {
+    const body = await api("/api/gen-slot-pools");
+    state.slotPools = body;
+  } catch (err) {
+    setStatus(`读取槽位词库失败:${err.message}`, "error");
+    state.slotPools = { styles: [], compositions: [], colors: [] };
+  }
+  state.slotPoolsLoaded = true;
+  renderGenStyleChips();
+  renderPoolTerms();
+  fillSlotCustomSelects();
+}
+
+function poolKind() {
+  const picked = document.querySelector('input[name="pool-kind"]:checked');
+  return picked ? picked.value : "styles";
+}
+
+function renderPoolTerms() {
+  const tbody = document.getElementById("pool-terms");
+  if (!tbody || !state.slotPools) return;
+  const terms = state.slotPools[poolKind()] || [];
+  tbody.replaceChildren(
+    ...terms.map((term, index) => {
+      const tr = el("tr");
+      const enTd = el("td");
+      const en = el("input", "", term.en);
+      en.dataset.field = "en";
+      en.dataset.index = String(index);
+      en.style.width = "100%";
+      const cnTd = el("td");
+      const cn = el("input", "", term.cn || "");
+      cn.dataset.field = "cn";
+      cn.dataset.index = String(index);
+      cn.style.width = "140px";
+      const actionsTd = el("td");
+      const remove = el("button", "danger", "删除");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        state.slotPools[poolKind()].splice(index, 1);
+        renderPoolTerms();
+      });
+      enTd.append(en);
+      cnTd.append(cn);
+      actionsTd.append(remove);
+      tr.append(enTd, cnTd, actionsTd);
+      return tr;
+    })
+  );
+}
+
+function addPoolTerm() {
+  const kind = poolKind();
+  state.slotPools[kind] = state.slotPools[kind] || [];
+  state.slotPools[kind].push({ en: "", cn: "" });
+  renderPoolTerms();
+}
+
+async function saveSlotPools() {
+  const payload = {};
+  for (const kind of ["styles", "compositions", "colors"]) {
+    payload[kind] = (state.slotPools[kind] || []).filter((t) => t.en && t.en.trim());
+  }
+  try {
+    const body = await api("/api/gen-slot-pools", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.slotPools = body;
+    renderPoolTerms();
+    renderGenStyleChips();
+    fillSlotCustomSelects();
+    setStatus("词库已保存", "ok");
+  } catch (err) {
+    setStatus(`保存词库失败:${err.message}`, "error");
+  }
+}
+
+async function resetSlotPools() {
+  const ok = window.confirm("恢复内置默认词库?你的自定义词条会被覆盖。");
+  if (!ok) return;
+  try {
+    // 传空数组会被拒;用内置默认覆盖 = 先清掉自定义(传当前默认由服务端决定)
+    await api("/api/gen-slot-pools", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reset: true }),
+    });
+    await loadSlotPools();
+    setStatus("已恢复默认词库", "ok");
+  } catch (err) {
+    setStatus(`恢复失败:${err.message}`, "error");
+  }
+}
+
+function poolOptions(kind) {
+  return (state.slotPools && state.slotPools[kind]) || [];
+}
+
+function fillSlotCustomSelects() {
+  for (const [id, kind] of [
+    ["pl-slot-style", "styles"],
+    ["pl-slot-comp", "compositions"],
+    ["pl-slot-color", "colors"],
+  ]) {
+    const select = document.getElementById(id);
+    if (!select) continue;
+    select.replaceChildren(
+      ...poolOptions(kind).map((term) => {
+        const option = el("option", "", term.cn || term.en);
+        option.value = term.en;
+        return option;
+      })
+    );
   }
 }
 
@@ -1364,33 +1489,9 @@ async function plConfirmSubjects() {
   }
 }
 
-const SLOT_STYLE_OPTIONS = [
-  ["transparent watercolor, wet-on-wet bleeding edges, visible paper texture, soft layered washes", "水彩"],
-  ["clean geometric flat vector, crisp edges, subtle paper grain", "扁平矢量"],
-  ["hand-drawn doodle, wobbly ink outlines, visible pen strokes, sketchbook feel", "手绘涂鸦"],
-  ["vintage screen print, halftone dot shading, limited 3-color registration, retro poster texture", "复古丝网印"],
-  ["soft storybook gouache, gentle matte colors, rounded cozy shapes, picture-book charm", "温暖绘本"],
-  ["visible running stitch embroidery, thread color variation, linen base fabric texture", "刺绣纹理"],
-  ["risograph print, grainy ink texture, overprinted color layers, slight misregistration", "Riso 印刷"],
-  ["paper cut-out collage, layered paper edges, soft shadows between paper layers", "剪纸拼贴"],
-  ["bold black linocut, carved wood grain texture, hand-printed ink with slight imperfections", "木刻版画"],
-];
-const SLOT_COMPOSITION_OPTIONS = [
-  ["close-up framing, main subject in the left third, generous negative space", "特写留白"],
-  ["wide full-body scene with low horizon and big sky", "全景叙事"],
-  ["top-down flat lay composition inside a decorative border", "俯视平铺"],
-  ["diagonal dynamic composition with a clear focal path", "对角动势"],
-  ["symmetrical central composition, subject front and center", "对称居中"],
-  ["medium shot with subject framed by foreground elements", "中景框景"],
-];
-const SLOT_COLOR_OPTIONS = [
-  ["wine red and mustard gold on cream base, gold as accent", "酒红芥末金"],
-  ["deep teal and warm silver-grey, moonlit cool harmony", "青蓝月光"],
-  ["soft pastel pink, mint and cream, airy and gentle", "粉彩轻盈"],
-  ["high contrast festive red and green with black outline accents", "红绿节日"],
-  ["muted terracotta, olive and oatmeal, earthy vintage", "泥土复古"],
-  ["candy bright primary colors, playful and saturated", "糖果亮色"],
-];
+// SLOT_STYLE_OPTIONS 已迁移到 /api/gen-slot-pools(state.slotPools)
+// SLOT_COMPOSITION_OPTIONS 已迁移到 /api/gen-slot-pools(state.slotPools)
+// SLOT_COLOR_OPTIONS 已迁移到 /api/gen-slot-pools(state.slotPools)
 
 // 示例图(每画风一张,服务端懒生成):{style: url},未就绪时轮询补
 async function loadStyleExamples() {
@@ -1477,7 +1578,9 @@ function renderPipelineMass() {
   custom.hidden = running || finished;
   if (!running && !finished) {
     gallery.replaceChildren(
-      ...SLOT_STYLE_OPTIONS.map(([style, label]) => {
+      ...poolOptions("styles").map((term) => {
+        const style = term.en;
+        const label = term.cn || term.en;
         const used = slots.some((s) => s.style === style && s.selected !== false);
         const node = el("li", used ? "slot-card dimmed" : "slot-card");
         node.append(slotCardImage({ style }));
@@ -1485,8 +1588,10 @@ function renderPipelineMass() {
         node.addEventListener("click", () => {
           if (used) return;
           // 构图/色调按列表轮转,保证新槽组合不与前边重复
-          const comp = SLOT_COMPOSITION_OPTIONS[slots.length % SLOT_COMPOSITION_OPTIONS.length][0];
-          const color = SLOT_COLOR_OPTIONS[slots.length % SLOT_COLOR_OPTIONS.length][0];
+          const comps = poolOptions("compositions");
+          const colors = poolOptions("colors");
+          const comp = comps[slots.length % comps.length].en;
+          const color = colors[slots.length % colors.length].en;
           slots.push({ style, composition: comp, color, selected: true });
           renderPipelineMass();
         });
@@ -2147,18 +2252,11 @@ function bind() {
   document.getElementById("pl-slots-save").addEventListener("click", plSaveSlots);
   document.getElementById("pl-slot-gallery-toggle").addEventListener("click", plToggleSlotGallery);
   document.getElementById("pl-slot-custom-add").addEventListener("click", plAddCustomSlot);
-  for (const [id, options] of [
-    ["pl-slot-style", SLOT_STYLE_OPTIONS],
-    ["pl-slot-comp", SLOT_COMPOSITION_OPTIONS],
-    ["pl-slot-color", SLOT_COLOR_OPTIONS],
-  ]) {
-    document.getElementById(id).replaceChildren(
-      ...options.map(([value, label]) => {
-        const option = el("option", "", label);
-        option.value = value;
-        return option;
-      })
-    );
+  document.getElementById("pool-add").addEventListener("click", addPoolTerm);
+  document.getElementById("pool-save").addEventListener("click", saveSlotPools);
+  document.getElementById("pool-reset").addEventListener("click", resetSlotPools);
+  for (const radio of document.querySelectorAll('input[name="pool-kind"]')) {
+    radio.addEventListener("change", renderPoolTerms);
   }
   document.getElementById("pl-seed-pick").addEventListener("change", (event) => {
     if (event.target.value) document.getElementById("pl-seed").value = event.target.value;

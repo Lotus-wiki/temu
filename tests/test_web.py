@@ -2276,3 +2276,72 @@ def test_frontend_bucket_add_delete_controls():
     assert "addBucket" in source
     assert 'id="pl-bucket-add"' in html
     assert 'data-field="code"' in source or "bucket.code" in source
+
+
+# ---- 槽位词库配置 ----
+
+
+def test_slot_pools_roundtrip_and_custom_style(web, monkeypatch):
+    pools = httpx.get(f"{web.base}/api/gen-slot-pools").json()
+    assert len(pools["styles"]) == 9  # 默认词库
+    assert pools["styles"][0]["cn"] == "水彩"
+
+    # 自定义一个词库并保存
+    custom_styles = [{"en": "neon graffiti style", "cn": "霓虹涂鸦"}]
+    saved = httpx.put(
+        f"{web.base}/api/gen-slot-pools", json={"styles": custom_styles}
+    ).json()
+    assert saved["styles"] == [{"en": "neon graffiti style", "cn": "霓虹涂鸦"}]
+    assert len(saved["compositions"]) == 6  # 没传的组不动
+
+    # 生成页用自定义画风:校验通过且进 prompt
+    _save_provider(web.settings)
+    seen: dict = {}
+
+    def spy(url, headers, json, timeout):
+        seen["prompt"] = json["prompt"]
+        return _b64_response(_solid_png())
+
+    monkeypatch.setattr(image_gen.httpx, "post", spy)
+    client = httpx.Client()
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": "xmas cat", "style": "neon graffiti style"},
+    ).json()
+    assert record["status"] == "ok"
+    assert "neon graffiti style" in seen["prompt"]
+
+    # 旧画风已不在词库 -> 400
+    assert (
+        client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "x", "style": "watercolor painting style"},
+        ).status_code
+        == 400
+    )
+
+    # 恢复默认
+    reset = httpx.put(f"{web.base}/api/gen-slot-pools", json={"reset": True}).json()
+    assert len(reset["styles"]) == 9
+    assert httpx.get(f"{web.base}/api/gen-slot-pools").json()["styles"][0]["cn"] == "水彩"
+
+
+def test_slot_pools_validation(web):
+    assert httpx.put(f"{web.base}/api/gen-slot-pools", json={"styles": []}).status_code == 400
+    assert (
+        httpx.put(f"{web.base}/api/gen-slot-pools", json={"styles": [{"en": "", "cn": "x"}]}).status_code
+        == 400
+    )
+    dup = [{"en": "same", "cn": "a"}, {"en": "same", "cn": "b"}]
+    assert httpx.put(f"{web.base}/api/gen-slot-pools", json={"styles": dup}).status_code == 400
+
+
+def test_frontend_has_pool_editor():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/gen-slot-pools" in source
+    assert "loadSlotPools" in source and "saveSlotPools" in source
+    assert 'id="pool-terms"' in html
+    assert 'id="pool-save"' in html
+    assert 'id="pool-reset"' in html
+    assert 'name="pool-kind"' in html

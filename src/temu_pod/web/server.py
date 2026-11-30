@@ -460,6 +460,63 @@ class Handler(BaseHTTPRequestHandler):
         config = self.context.settings.load()
         self._send_json({"providers": [_provider_dict(p) for p in config.image_providers]})
 
+    def _get_slot_pools(self, params: dict, query: dict) -> None:
+        config = self.context.settings.load()
+        pools = gen_pipeline.active_pools(config)
+        self._send_json(
+            {
+                kind: [{"en": en, "cn": cn} for en, cn in terms]
+                for kind, terms in pools.items()
+            }
+        )
+
+    def _put_slot_pools(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        current = self.context.settings.load()
+        if body.get("reset") is True:
+            # 恢复内置默认:清空自定义,active_pools 自然回退
+            config = replace(
+                current, gen_styles=(), gen_compositions=(), gen_colors=()
+            )
+            self.context.settings.save(config)
+            pools = gen_pipeline.active_pools(config)
+            self._send_json(
+                {
+                    kind: [{"en": en, "cn": cn} for en, cn in terms]
+                    for kind, terms in pools.items()
+                }
+            )
+            return
+
+        def parse(kind: str) -> tuple | None:
+            raw = body.get(kind)
+            if raw is None:
+                return None  # 没传 = 不动
+            if not isinstance(raw, list) or not raw:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, f"{kind} 必须是非空数组")
+            terms = AppConfig._slot_terms_from(raw)  # noqa: SLF001
+            if len(terms) != len(raw):
+                raise _ApiError(HTTPStatus.BAD_REQUEST, f"{kind} 里有缺英文的词条")
+            return terms
+
+        updates: dict = {}
+        for kind, field in (("styles", "gen_styles"), ("compositions", "gen_compositions"), ("colors", "gen_colors")):
+            terms = parse(kind)
+            if terms is not None:
+                updates[field] = terms
+        config = replace(current, **updates)
+        problems = validate_config(config)
+        if problems:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
+        self.context.settings.save(config)
+        pools = gen_pipeline.active_pools(config)
+        self._send_json(
+            {
+                kind: [{"en": en, "cn": cn} for en, cn in terms]
+                for kind, terms in pools.items()
+            }
+        )
+
     def _get_gen_buckets(self, params: dict, query: dict) -> None:
         config = self.context.settings.load()
         buckets = config.gen_buckets or DEFAULT_BUCKETS
@@ -584,9 +641,11 @@ class Handler(BaseHTTPRequestHandler):
 
         # 差异化注入:同一 prompt 批量生成容易收敛成一张脸,每张注入随机风格变体;
         # style 参数 = 生成页「风格点选」,固定画风、构图/色调仍随机
+        pools = gen_pipeline.active_pools(config)
+        style_names = [en for en, _ in pools["styles"]]
         style = str(body.get("style") or "random")
-        if style != "random" and style not in image_gen.STYLE_MODIFIERS:
-            raise _ApiError(HTTPStatus.BAD_REQUEST, f"风格必须是 random 或 {'、'.join(image_gen.STYLE_MODIFIERS)}")
+        if style != "random" and style not in style_names:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, f"风格必须是 random 或 {'、'.join(style_names)}")
         vary = style != "random" or bool(body.get("vary"))
         full_bleed = bool(body.get("fullBleed"))
 
@@ -605,9 +664,9 @@ class Handler(BaseHTTPRequestHandler):
 
         def final_prompt() -> str:
             if style != "random":
-                return image_gen.vary_prompt(base_prompt, full_bleed, style=style)
+                return image_gen.vary_prompt(base_prompt, full_bleed, style=style, pools=pools)
             if vary:
-                return image_gen.vary_prompt(base_prompt, full_bleed)
+                return image_gen.vary_prompt(base_prompt, full_bleed, pools=pools)
             parts = [base_prompt]
             if full_bleed:
                 parts.append(image_gen.FULL_BLEED_MODIFIER)
@@ -885,9 +944,10 @@ class Handler(BaseHTTPRequestHandler):
         gen_pipeline.confirm_subjects(run, raw)
         # 默认用内置 6 槽:词库 2.0 实验证明「构造性多样」(6 工艺 x 6 镜头 x 6 色彩)
         # 比 LLM 按主题配槽更能拉开同主体的 6 张;要微调就用页面上的槽位卡片编辑。
+        pools = gen_pipeline.active_pools(self.context.settings.load())
         run["styleSlots"] = [dict(slot) for slot in gen_pipeline.GLOBAL_SLOTS]
         for slot in run["styleSlots"]:
-            slot["label"] = gen_pipeline.slot_label(slot)
+            slot["label"] = gen_pipeline.slot_label(slot, pools)
         gen_pipeline.save_run(self._pipeline_root(), run)
         self._send_json(run)
 
@@ -942,12 +1002,13 @@ class Handler(BaseHTTPRequestHandler):
         run = self._load_pipeline_run(str(params.get("id") or ""))
         if run.get("massRunning"):
             raise _ApiError(HTTPStatus.CONFLICT, "量产进行中,不能改风格槽")
-        slots = gen_pipeline.normalize_slots_input(body.get("slots"))
+        pools = gen_pipeline.active_pools(self.context.settings.load())
+        slots = gen_pipeline.normalize_slots_input(body.get("slots"), pools)
         if slots is None:
             raise _ApiError(HTTPStatus.BAD_REQUEST, "风格槽不合法:每项含 style/composition/color,共 1-12 个")
         run["styleSlots"] = slots
         for slot in slots:
-            slot["label"] = gen_pipeline.slot_label(slot)
+            slot["label"] = gen_pipeline.slot_label(slot, pools)
         # 主体上旧的槽位进度与新槽数可能对不上:清掉未开始的,保留已完成文件不动
         for subject in run["subjects"]:
             subject["slots"] = {
@@ -960,9 +1021,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get_style_examples(self, params: dict, query: dict) -> None:
         examples_dir = _examples_root(self.context)
+        pools = gen_pipeline.active_pools(self.context.settings.load())
         items = []
         missing = []
-        for style in image_gen.STYLE_MODIFIERS:
+        for style, cn in pools["styles"]:
             name = gen_pipeline.style_example_name(style)
             ready = (examples_dir / name).is_file()
             if not ready:
@@ -970,7 +1032,7 @@ class Handler(BaseHTTPRequestHandler):
             items.append(
                 {
                     "style": style,
-                    "label": gen_pipeline.STYLE_LABELS.get(style, style),
+                    "label": cn,
                     "url": f"/api/pipeline/style-examples/{name}",
                     "ready": ready,
                 }
@@ -1037,6 +1099,9 @@ class Handler(BaseHTTPRequestHandler):
             or "genPrompts" not in raw
             or "genThemes" not in raw
             or "genBuckets" not in raw
+            or "genStyles" not in raw
+            or "genCompositions" not in raw
+            or "genColors" not in raw
         ):
             # 旧前端/手写的保存不带这几段:保留库里现有的,别顺手把 key 和提示词抹掉
             existing = self.context.settings.load()
@@ -1048,6 +1113,11 @@ class Handler(BaseHTTPRequestHandler):
                 gen_prompts=existing.gen_prompts if "genPrompts" not in raw else config.gen_prompts,
                 gen_themes=existing.gen_themes if "genThemes" not in raw else config.gen_themes,
                 gen_buckets=existing.gen_buckets if "genBuckets" not in raw else config.gen_buckets,
+                gen_styles=existing.gen_styles if "genStyles" not in raw else config.gen_styles,
+                gen_compositions=existing.gen_compositions
+                if "genCompositions" not in raw
+                else config.gen_compositions,
+                gen_colors=existing.gen_colors if "genColors" not in raw else config.gen_colors,
             )
         problems = validate_config(config)
         if problems:
@@ -1443,6 +1513,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/providers$"), "_get_providers"),
     ("GET", re.compile(r"^/api/gen-prompts$"), "_get_gen_prompts"),
     ("GET", re.compile(r"^/api/gen-buckets$"), "_get_gen_buckets"),
+    ("GET", re.compile(r"^/api/gen-slot-pools$"), "_get_slot_pools"),
     ("GET", re.compile(r"^/api/ref-images$"), "_get_ref_images"),
     ("GET", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_get_ref_image"),
     ("GET", re.compile(r"^/api/login$"), "_get_login"),
@@ -1452,6 +1523,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("PUT", re.compile(r"^/api/providers$"), "_put_providers"),
     ("PUT", re.compile(r"^/api/gen-prompts$"), "_put_gen_prompts"),
     ("PUT", re.compile(r"^/api/gen-buckets$"), "_put_gen_buckets"),
+    ("PUT", re.compile(r"^/api/gen-slot-pools$"), "_put_slot_pools"),
     ("POST", re.compile(r"^/api/login$"), "_post_login"),
     ("POST", re.compile(r"^/api/ref-images$"), "_post_ref_image"),
     ("POST", re.compile(r"^/api/generate$"), "_post_generate"),

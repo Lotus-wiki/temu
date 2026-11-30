@@ -292,6 +292,23 @@
           <button id="save-providers" type="button" class="primary">保存服务商</button>
         </p>
 
+        <h2>槽位词库</h2>
+        <p class="hint">生成页「风格点选」和流水线槽位用的三组词;英文进 prompt,中文做展示。改完点「保存词库」。</p>
+        <div class="row">
+          <label class="check"><input type="radio" name="pool-kind" value="styles" checked> 画风</label>
+          <label class="check"><input type="radio" name="pool-kind" value="compositions"> 构图</label>
+          <label class="check"><input type="radio" name="pool-kind" value="colors"> 色彩</label>
+          <button id="pool-add" type="button">添加词条</button>
+          <button id="pool-save" type="button" class="primary">保存词库</button>
+          <button id="pool-reset" type="button">恢复默认</button>
+        </div>
+        <table class="table">
+          <thead>
+            <tr><th>英文(进 prompt)</th><th>中文标签</th><th></th></tr>
+          </thead>
+          <tbody id="pool-terms"></tbody>
+        </table>
+
         <h2>套图模板</h2>
         <p class="hint" id="template-title">点品类行里的「选模板」从平台模板里挑;不勾 = 沿用系统默认模板,系统一个都没有时(例如地垫)必须勾。</p>
         <ul id="template-list" class="skus"></ul>
