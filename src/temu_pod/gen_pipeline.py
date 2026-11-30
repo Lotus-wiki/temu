@@ -281,7 +281,7 @@ _SUBJECT_PROMPT = """图案主题:{name}({prompt})
   必须有动作、有动机或关系,禁止静态摆拍(如 "holding a gift" 不合格,
   "racing across a log to beat the rain, while a hedgehog watches" 才合格)
 - props:3-5 个服务剧情的辅助元素英文清单
-- scene:故事发生的场景一句,含前景、背景各至少一个元素
+- scene:故事发生的场景一句,含前景、背景各至少一个元素;背景用有色或有纹理的表面,不要纯白
 - storyCn:中文一句话故事
 - promptCn:中文一句话描述画面
 只输出 JSON 数组,每项 {{"name":..., "story":..., "props":[...], "scene":..., "storyCn":..., "promptCn":...}}。
@@ -450,7 +450,10 @@ def slot_prompt(subject: dict, slot: dict[str, str]) -> str:
     scene = str(subject.get("scene") or "").strip()
     if scene:
         parts.append(f"scene: {scene}")
-    parts += [slot["style"], slot["composition"], slot["color"], image_gen.FLAT_2D_MODIFIER]
+    parts += [
+        slot["style"], slot["composition"], slot["color"],
+        image_gen.FLAT_2D_MODIFIER, image_gen.NO_WHITE_BG_MODIFIER,
+    ]
     return ", ".join(part for part in parts if part)
 
 
@@ -481,7 +484,7 @@ def style_example_name(style: str) -> str:
 def style_example_prompt(style: str) -> str:
     return (
         "cute christmas gnome holding gifts, " + style +
-        ", single centered motif on a clean solid background, " + image_gen.FLAT_2D_MODIFIER
+        ", single centered motif on a colored textured background, " + image_gen.FLAT_2D_MODIFIER + ", " + image_gen.NO_WHITE_BG_MODIFIER
     )
 
 

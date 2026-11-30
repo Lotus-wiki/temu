@@ -588,6 +588,7 @@ class Handler(BaseHTTPRequestHandler):
             if full_bleed:
                 parts.append(image_gen.FULL_BLEED_MODIFIER)
             parts.append(image_gen.FLAT_2D_MODIFIER)
+            parts.append(image_gen.NO_WHITE_BG_MODIFIER)
             return ", ".join(parts)
 
         if count == 1:

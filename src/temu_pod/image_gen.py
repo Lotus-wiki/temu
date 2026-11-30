@@ -278,6 +278,13 @@ FLAT_2D_MODIFIER = (
     "no relief effect, no realistic depth, no drop shadow"
 )
 
+# 硬约束(2026-11-30 定):避免纯白底色 —— 白底图在地垫/化妆包模板里会露底,
+# 场景图也不该出现。与 FLAT_2D_MODIFIER 成对出现在所有 prompt 出口。
+NO_WHITE_BG_MODIFIER = (
+    "background on a soft colored or textured surface, "
+    "strictly no pure white background, no plain white backdrop"
+)
+
 
 def vary_prompt(
     prompt: str,
@@ -299,6 +306,7 @@ def vary_prompt(
     if full_bleed:
         parts.append(FULL_BLEED_MODIFIER)
     parts.append(FLAT_2D_MODIFIER)
+    parts.append(NO_WHITE_BG_MODIFIER)
     return ", ".join(part for part in parts if part)
 
 

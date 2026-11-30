@@ -417,7 +417,8 @@ def test_brainstorm_themes_without_reference_sends_no_images(monkeypatch):
 
 def test_slot_prompt_appends_flat_2d_modifier():
     prompt = gen_pipeline.slot_prompt({"prompt": "cute gnome"}, gen_pipeline.GLOBAL_SLOTS[0])
-    assert prompt.endswith(image_gen.FLAT_2D_MODIFIER)
+    assert prompt.endswith(image_gen.NO_WHITE_BG_MODIFIER)
+    assert image_gen.FLAT_2D_MODIFIER in prompt
     assert "no 3D render" in prompt
 
 
@@ -510,3 +511,15 @@ def test_subjects_story_only_without_prompt(monkeypatch):
     assert len(run["subjects"]) == 1
     prompt = gen_pipeline.slot_prompt(run["subjects"][0], gen_pipeline.GLOBAL_SLOTS[0])
     assert prompt.startswith("story moment: racing home")
+
+
+def test_no_white_bg_constraint_everywhere():
+    """纯白底约束与 2D 约束成对出现在所有 prompt 出口。"""
+    assert image_gen.NO_WHITE_BG_MODIFIER in gen_pipeline.slot_prompt(
+        {"prompt": "a fox"}, gen_pipeline.GLOBAL_SLOTS[0]
+    )
+    import random as _random
+
+    assert image_gen.NO_WHITE_BG_MODIFIER in image_gen.vary_prompt("x", rng=_random.Random(1))
+    assert image_gen.NO_WHITE_BG_MODIFIER in gen_pipeline.style_example_prompt(image_gen.STYLE_MODIFIERS[0])
+    assert "不要纯白" in gen_pipeline._SUBJECT_PROMPT
