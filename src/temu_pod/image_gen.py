@@ -230,34 +230,37 @@ def make_generator(
 # 修饰词,同批 N 张天然岔开;manifest 记录最终发送的 prompt,可复现。
 # ---------------------------------------------------------------------------
 
+# 词库 2.0(2026-11-30 A/B 实验定型):风格 = 工艺描述(不是 genre 标签),
+# 构图 = 镜头语言(视觉差异远大于画风),色调 = 具体色彩关系(不是口号)。
+# 改动依据:_ab_compare 实验证明工艺+镜头是「死板」的最大杠杆。
 STYLE_MODIFIERS = [
-    "watercolor painting style",
-    "flat vector illustration with clean shapes",
-    "hand-drawn doodle style with ink outlines",
-    "vintage retro poster style with screen print texture",
-    "cozy storybook illustration style",
-    "embroidery stitch texture style",
-    "risograph print style with grainy texture",
-    "paper cut-out collage style",
-    "block print linocut style",
+    "transparent watercolor, wet-on-wet bleeding edges, visible paper texture, soft layered washes",
+    "clean geometric flat vector, crisp edges, subtle paper grain",
+    "hand-drawn doodle, wobbly ink outlines, visible pen strokes, sketchbook feel",
+    "vintage screen print, halftone dot shading, limited 3-color registration, retro poster texture",
+    "soft storybook gouache, gentle matte colors, rounded cozy shapes, picture-book charm",
+    "visible running stitch embroidery, thread color variation, linen base fabric texture",
+    "risograph print, grainy ink texture, overprinted color layers, slight misregistration",
+    "paper cut-out collage, layered paper edges, soft shadows between paper layers",
+    "bold black linocut, carved wood grain texture, hand-printed ink with slight imperfections",
 ]
 
 COMPOSITION_MODIFIERS = [
-    "dense allover repeating layout",
-    "elements arranged in a border around the edges",
-    "single large central motif with small accents",
-    "scattered playful arrangement across the whole canvas",
-    "symmetrical balanced composition",
-    "diagonal dynamic composition",
+    "close-up framing, main subject in the left third, generous negative space",
+    "wide full-body scene with low horizon and big sky",
+    "top-down flat lay composition inside a decorative border",
+    "diagonal dynamic composition with a clear focal path",
+    "symmetrical central composition, subject front and center",
+    "medium shot with subject framed by foreground elements",
 ]
 
 COLOR_MODIFIERS = [
-    "warm red and gold color palette",
-    "cool blue and silver color palette",
-    "soft pastel color palette",
-    "high contrast festive color palette",
-    "muted earthy vintage color palette",
-    "candy bright cheerful color palette",
+    "wine red and mustard gold on cream base, gold as accent",
+    "deep teal and warm silver-grey, moonlit cool harmony",
+    "soft pastel pink, mint and cream, airy and gentle",
+    "high contrast festive red and green with black outline accents",
+    "muted terracotta, olive and oatmeal, earthy vintage",
+    "candy bright primary colors, playful and saturated",
 ]
 
 # 模型对「铺满画布」的理解常不到位:直接说 full bleed / edge to edge 比

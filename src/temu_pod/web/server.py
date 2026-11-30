@@ -822,9 +822,10 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(item, dict):
                 item["themeName"] = names.get(int(item.get("themeId") or 0), "")
         gen_pipeline.confirm_subjects(run, raw)
-        gen_pipeline.build_slots(self._pick_gen_provider(), run)
-        # 槽位带中文展示名,前端直接渲染
-        for slot in run.get("styleSlots") or []:
+        # 默认用内置 6 槽:词库 2.0 实验证明「构造性多样」(6 工艺 x 6 镜头 x 6 色彩)
+        # 比 LLM 按主题配槽更能拉开同主体的 6 张;要微调就用页面上的槽位卡片编辑。
+        run["styleSlots"] = [dict(slot) for slot in gen_pipeline.GLOBAL_SLOTS]
+        for slot in run["styleSlots"]:
             slot["label"] = gen_pipeline.slot_label(slot)
         gen_pipeline.save_run(self._pipeline_root(), run)
         self._send_json(run)

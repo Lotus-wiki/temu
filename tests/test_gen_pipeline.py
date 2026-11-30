@@ -184,8 +184,8 @@ def test_build_slots_falls_back_to_global(bad, tmp_path, monkeypatch):
 
 def test_slot_prompt_is_deterministic():
     slot = gen_pipeline.GLOBAL_SLOTS[2]
-    a = gen_pipeline.slot_prompt("cute gnome", slot)
-    b = gen_pipeline.slot_prompt("cute gnome", slot)
+    a = gen_pipeline.slot_prompt({"prompt": "cute gnome"}, slot)
+    b = gen_pipeline.slot_prompt({"prompt": "cute gnome"}, slot)
     assert a == b
     assert a.startswith("cute gnome, ")
     assert all(slot[k] in a for k in ("style", "composition", "color"))
@@ -193,7 +193,7 @@ def test_slot_prompt_is_deterministic():
 
 def test_slot_label_is_chinese():
     label = gen_pipeline.slot_label(gen_pipeline.GLOBAL_SLOTS[0])
-    assert label == "水彩画风 · 满铺连续 · 暖红金"
+    assert label == "水彩画风 · 特写留白 · 酒红芥末金"
     # 全部内置槽都能出中文标签(映射与词库一一对应)
     for slot in gen_pipeline.GLOBAL_SLOTS:
         for key, labels in (
@@ -361,7 +361,7 @@ def test_run_mass_stops_on_flag(tmp_path):
 
 def test_style_example_name_and_prompt():
     name = gen_pipeline.style_example_name(image_gen.STYLE_MODIFIERS[0])
-    assert name == "0-watercolor-painting-style.png"
+    assert name == "0-transparent-watercolor-wet-on-wet-bleedi.png"
     assert "gnome" in gen_pipeline.style_example_prompt(image_gen.STYLE_MODIFIERS[0])
 
 
@@ -416,7 +416,7 @@ def test_brainstorm_themes_without_reference_sends_no_images(monkeypatch):
 
 
 def test_slot_prompt_appends_flat_2d_modifier():
-    prompt = gen_pipeline.slot_prompt("cute gnome", gen_pipeline.GLOBAL_SLOTS[0])
+    prompt = gen_pipeline.slot_prompt({"prompt": "cute gnome"}, gen_pipeline.GLOBAL_SLOTS[0])
     assert prompt.endswith(image_gen.FLAT_2D_MODIFIER)
     assert "no 3D render" in prompt
 
@@ -436,3 +436,49 @@ def test_llm_prompts_require_flat_2d():
     assert "2D 平面" in gen_pipeline._THEME_PROMPT
     assert "2D 平面" in gen_pipeline._SUBJECT_PROMPT
     assert "2D 平面画风" in gen_pipeline._SLOT_PROMPT
+
+
+# ---- 词库 2.0:props/scene 与组装配方 ----
+
+
+def test_slot_prompt_assembles_full_recipe():
+    subject = {
+        "prompt": "a red fox mid-leap",
+        "props": ["acorns", "pinecones", "a hedgehog"],
+        "scene": "misty birch forest, foreground ferns",
+    }
+    prompt = gen_pipeline.slot_prompt(subject, gen_pipeline.GLOBAL_SLOTS[0])
+    assert prompt.startswith("a red fox mid-leap")
+    assert "surrounded by secondary elements: acorns, pinecones, a hedgehog" in prompt
+    assert "scene: misty birch forest, foreground ferns" in prompt
+    assert image_gen.FLAT_2D_MODIFIER in prompt
+    # 老形态(无 props/scene)也能工作
+    bare = gen_pipeline.slot_prompt({"prompt": "a fox"}, gen_pipeline.GLOBAL_SLOTS[0])
+    assert bare.startswith("a fox")
+    assert "secondary elements" not in bare
+
+
+def test_subjects_keep_props_and_scene(monkeypatch):
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        return image_gen.ChatResult(
+            True,
+            '[{"name": "狐狸", "prompt": "a red fox mid-leap", '
+            '"props": ["acorns", "mushrooms"], "scene": "misty birch forest", "promptCn": "跃起的狐狸"}]',
+        )
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    result = gen_pipeline.brainstorm_subjects(_provider(), {"name": "秋日", "prompt": "x"}, ())
+    subject = result["subjects"][0]
+    assert subject["props"] == ["acorns", "mushrooms"]
+    assert subject["scene"] == "misty birch forest"
+
+    run = _run_with_subjects(__import__("pathlib").Path(__import__("tempfile").mkdtemp()))
+    gen_pipeline.confirm_subjects(
+        run, [{"name": "狐狸", "prompt": "a fox", "props": ["acorns"], "scene": "s", "themeId": 1}]
+    )
+    assert run["subjects"][0]["props"] == ["acorns"]
+
+
+def test_llm_subject_prompt_asks_for_props_and_scene():
+    assert "props" in gen_pipeline._SUBJECT_PROMPT
+    assert "scene" in gen_pipeline._SUBJECT_PROMPT

@@ -276,10 +276,10 @@ def test_vary_prompt_injects_modifiers():
     rng = _random.Random(42)
     varied = image_gen.vary_prompt("christmas gnomes", rng=rng)
     assert varied.startswith("christmas gnomes, ")
-    # 注入了风格/构图/色调三个修饰段 + 纯 2D 硬约束后缀
-    injected = varied[len("christmas gnomes, "):]
-    parts = [p for p in injected.split(", ")]
-    assert len(parts) == 3 + len(image_gen.FLAT_2D_MODIFIER.split(", "))
+    # 注入了风格/构图/色调三个修饰段(词库 2.0 的工艺短语本身含逗号,逐段验证)+ 纯 2D 后缀
+    assert any(v in varied for v in image_gen.STYLE_MODIFIERS)
+    assert any(v in varied for v in image_gen.COMPOSITION_MODIFIERS)
+    assert any(v in varied for v in image_gen.COLOR_MODIFIERS)
     assert image_gen.FLAT_2D_MODIFIER in varied
 
 

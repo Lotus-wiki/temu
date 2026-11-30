@@ -27,12 +27,12 @@ SLOT_COUNT = 6
 
 # 内置兜底 6 槽(成员全部取自 image_gen 词库,保证质检/复现语义一致)
 GLOBAL_SLOTS: list[dict[str, str]] = [
-    {"style": "watercolor painting style", "composition": "dense allover repeating layout", "color": "warm red and gold color palette"},
-    {"style": "flat vector illustration with clean shapes", "composition": "single large central motif with small accents", "color": "cool blue and silver color palette"},
-    {"style": "hand-drawn doodle style with ink outlines", "composition": "scattered playful arrangement across the whole canvas", "color": "soft pastel color palette"},
-    {"style": "vintage retro poster style with screen print texture", "composition": "elements arranged in a border around the edges", "color": "muted earthy vintage color palette"},
-    {"style": "embroidery stitch texture style", "composition": "symmetrical balanced composition", "color": "high contrast festive color palette"},
-    {"style": "block print linocut style", "composition": "diagonal dynamic composition", "color": "candy bright cheerful color palette"},
+    {"style": image_gen.STYLE_MODIFIERS[0], "composition": image_gen.COMPOSITION_MODIFIERS[0], "color": image_gen.COLOR_MODIFIERS[0]},
+    {"style": image_gen.STYLE_MODIFIERS[1], "composition": image_gen.COMPOSITION_MODIFIERS[1], "color": image_gen.COLOR_MODIFIERS[1]},
+    {"style": image_gen.STYLE_MODIFIERS[2], "composition": image_gen.COMPOSITION_MODIFIERS[2], "color": image_gen.COLOR_MODIFIERS[2]},
+    {"style": image_gen.STYLE_MODIFIERS[3], "composition": image_gen.COMPOSITION_MODIFIERS[3], "color": image_gen.COLOR_MODIFIERS[3]},
+    {"style": image_gen.STYLE_MODIFIERS[5], "composition": image_gen.COMPOSITION_MODIFIERS[4], "color": image_gen.COLOR_MODIFIERS[4]},
+    {"style": image_gen.STYLE_MODIFIERS[8], "composition": image_gen.COMPOSITION_MODIFIERS[5], "color": image_gen.COLOR_MODIFIERS[5]},
 ]
 
 _PICK_MEMBER = {
@@ -43,33 +43,33 @@ _PICK_MEMBER = {
 
 # 词库的中文映射:卡片/槽位展示用,键必须和 image_gen 词库一一对应
 STYLE_LABELS = {
-    "watercolor painting style": "水彩",
-    "flat vector illustration with clean shapes": "扁平矢量",
-    "hand-drawn doodle style with ink outlines": "手绘涂鸦",
-    "vintage retro poster style with screen print texture": "复古丝网印",
-    "cozy storybook illustration style": "温暖绘本",
-    "embroidery stitch texture style": "刺绣纹理",
-    "risograph print style with grainy texture": "Riso 印刷",
-    "paper cut-out collage style": "剪纸拼贴",
-    "block print linocut style": "木刻版画",
+    image_gen.STYLE_MODIFIERS[0]: "水彩",
+    image_gen.STYLE_MODIFIERS[1]: "扁平矢量",
+    image_gen.STYLE_MODIFIERS[2]: "手绘涂鸦",
+    image_gen.STYLE_MODIFIERS[3]: "复古丝网印",
+    image_gen.STYLE_MODIFIERS[4]: "温暖绘本",
+    image_gen.STYLE_MODIFIERS[5]: "刺绣纹理",
+    image_gen.STYLE_MODIFIERS[6]: "Riso 印刷",
+    image_gen.STYLE_MODIFIERS[7]: "剪纸拼贴",
+    image_gen.STYLE_MODIFIERS[8]: "木刻版画",
 }
 
 COMPOSITION_LABELS = {
-    "dense allover repeating layout": "满铺连续",
-    "elements arranged in a border around the edges": "边缘环绕",
-    "single large central motif with small accents": "单主体居中",
-    "scattered playful arrangement across the whole canvas": "散点分布",
-    "symmetrical balanced composition": "对称平衡",
-    "diagonal dynamic composition": "对角动势",
+    image_gen.COMPOSITION_MODIFIERS[0]: "特写留白",
+    image_gen.COMPOSITION_MODIFIERS[1]: "全景叙事",
+    image_gen.COMPOSITION_MODIFIERS[2]: "俯视平铺",
+    image_gen.COMPOSITION_MODIFIERS[3]: "对角动势",
+    image_gen.COMPOSITION_MODIFIERS[4]: "对称居中",
+    image_gen.COMPOSITION_MODIFIERS[5]: "中景框景",
 }
 
 COLOR_LABELS = {
-    "warm red and gold color palette": "暖红金",
-    "cool blue and silver color palette": "冷蓝银",
-    "soft pastel color palette": "柔和粉彩",
-    "high contrast festive color palette": "高对比节日",
-    "muted earthy vintage color palette": "泥土复古",
-    "candy bright cheerful color palette": "糖果亮色",
+    image_gen.COLOR_MODIFIERS[0]: "酒红芥末金",
+    image_gen.COLOR_MODIFIERS[1]: "青蓝月光",
+    image_gen.COLOR_MODIFIERS[2]: "粉彩轻盈",
+    image_gen.COLOR_MODIFIERS[3]: "红绿节日",
+    image_gen.COLOR_MODIFIERS[4]: "泥土复古",
+    image_gen.COLOR_MODIFIERS[5]: "糖果亮色",
 }
 
 
@@ -275,9 +275,13 @@ def confirm_themes(run: dict, themes: list[dict]) -> None:
 _SUBJECT_PROMPT = """图案主题:{name}({prompt})
 展开成 5-6 个具体印花主体(如角色/场景/纹样),要求:
 避开知名 IP/品牌/卡通形象;所有主体必须 2D 平面效果,英文提示词里严禁 3D/浮雕/立体/写实渲染类词;
-每个主体给中文名和一段可直接用于 AI 文生图的英文提示词
-(说清主体、场景、风格,一句即可)。
-只输出 JSON 数组,每项 {{"name": 中文主体名, "prompt": 英文生图提示词, "promptCn": 用中文一句话描述画面}}。
+每个主体给:
+- name:中文主体名
+- prompt:英文主体描述(动作/表情/材质/姿态,具体到"在做什么",不要只有名词)
+- props:3-5 个配套辅助元素的英文清单(道具/小生物/植物/环境物),让画面有细节密度
+- scene:一句英文场景描述,含前景、背景各至少一个元素
+- promptCn:中文一句话描述画面
+只输出 JSON 数组,每项 {{"name":..., "prompt":..., "props":[...], "scene":..., "promptCn":...}}。
 不要输出其他文字。"""
 
 
@@ -316,8 +320,17 @@ def brainstorm_subjects(
         if hits:
             rejected.append({"name": name, "words": sorted(set(hits))})
         else:
+            props = item.get("props")
             kept.append(
-                {"name": name, "prompt": prompt, "promptCn": str(item.get("promptCn") or "").strip()}
+                {
+                    "name": name,
+                    "prompt": prompt,
+                    "promptCn": str(item.get("promptCn") or "").strip(),
+                    "props": [str(pr).strip() for pr in props if str(pr).strip()][:6]
+                    if isinstance(props, list)
+                    else [],
+                    "scene": str(item.get("scene") or "").strip(),
+                }
             )
     return {"subjects": kept[:8], "rejected": rejected}
 
@@ -330,11 +343,16 @@ def confirm_subjects(run: dict, subjects: list[dict]) -> None:
         prompt = str(item.get("prompt") or "").strip()
         if not name or not prompt:
             continue
+        props = item.get("props")
         normalized.append(
             {
                 "name": name,
                 "prompt": prompt,
                 "promptCn": str(item.get("promptCn") or "").strip(),
+                "props": [str(pr).strip() for pr in props if str(pr).strip()][:6]
+                if isinstance(props, list)
+                else [],
+                "scene": str(item.get("scene") or "").strip(),
                 "themeId": int(item.get("themeId") or 0),
                 "themeName": str(item.get("themeName") or ""),
                 "master": bool(item.get("master")),
@@ -408,11 +426,20 @@ def _normalize_slots(data: Any) -> list[dict[str, str]] | None:
     return slots
 
 
-def slot_prompt(subject_prompt: str, slot: dict[str, str]) -> str:
-    return (
-        f"{subject_prompt.strip()}, {slot['style']}, "
-        f"{slot['composition']}, {slot['color']}, {image_gen.FLAT_2D_MODIFIER}"
-    )
+def slot_prompt(subject: dict, slot: dict[str, str]) -> str:
+    """配方:主体(动作/表情/材质) + 道具清单 + 场景三层 + 工艺 + 镜头 + 色彩关系 + 纯2D。
+
+    满铺/平铺类镜头下,道具清单天然成为纹样 inventory。
+    """
+    parts = [str(subject.get("prompt") or "").strip()]
+    props = [str(pr).strip() for pr in (subject.get("props") or []) if str(pr).strip()]
+    if props:
+        parts.append("surrounded by secondary elements: " + ", ".join(props))
+    scene = str(subject.get("scene") or "").strip()
+    if scene:
+        parts.append(f"scene: {scene}")
+    parts += [slot["style"], slot["composition"], slot["color"], image_gen.FLAT_2D_MODIFIER]
+    return ", ".join(part for part in parts if part)
 
 
 def normalize_slots_input(data: object) -> list[dict[str, str]] | None:
@@ -482,7 +509,7 @@ def run_mass(
             key = str(index)
             if slots_state.get(key, {}).get("status") == "ok":
                 continue  # 断点续跑:已完成的槽不重做
-            prompt = slot_prompt(subject["prompt"], slot)
+            prompt = slot_prompt(subject, slot)
             result = generate(prompt, ref_b64) if ref_b64 and index > 1 else generate(prompt)
             record: dict[str, Any] = {
                 "pipeline": run["runId"],

@@ -1218,31 +1218,31 @@ async function plConfirmSubjects() {
 }
 
 const SLOT_STYLE_OPTIONS = [
-  ["watercolor painting style", "水彩"],
-  ["flat vector illustration with clean shapes", "扁平矢量"],
-  ["hand-drawn doodle style with ink outlines", "手绘涂鸦"],
-  ["vintage retro poster style with screen print texture", "复古丝网印"],
-  ["cozy storybook illustration style", "温暖绘本"],
-  ["embroidery stitch texture style", "刺绣纹理"],
-  ["risograph print style with grainy texture", "Riso 印刷"],
-  ["paper cut-out collage style", "剪纸拼贴"],
-  ["block print linocut style", "木刻版画"],
+  ["transparent watercolor, wet-on-wet bleeding edges, visible paper texture, soft layered washes", "水彩"],
+  ["clean geometric flat vector, crisp edges, subtle paper grain", "扁平矢量"],
+  ["hand-drawn doodle, wobbly ink outlines, visible pen strokes, sketchbook feel", "手绘涂鸦"],
+  ["vintage screen print, halftone dot shading, limited 3-color registration, retro poster texture", "复古丝网印"],
+  ["soft storybook gouache, gentle matte colors, rounded cozy shapes, picture-book charm", "温暖绘本"],
+  ["visible running stitch embroidery, thread color variation, linen base fabric texture", "刺绣纹理"],
+  ["risograph print, grainy ink texture, overprinted color layers, slight misregistration", "Riso 印刷"],
+  ["paper cut-out collage, layered paper edges, soft shadows between paper layers", "剪纸拼贴"],
+  ["bold black linocut, carved wood grain texture, hand-printed ink with slight imperfections", "木刻版画"],
 ];
 const SLOT_COMPOSITION_OPTIONS = [
-  ["dense allover repeating layout", "满铺连续"],
-  ["elements arranged in a border around the edges", "边缘环绕"],
-  ["single large central motif with small accents", "单主体居中"],
-  ["scattered playful arrangement across the whole canvas", "散点分布"],
-  ["symmetrical balanced composition", "对称平衡"],
-  ["diagonal dynamic composition", "对角动势"],
+  ["close-up framing, main subject in the left third, generous negative space", "特写留白"],
+  ["wide full-body scene with low horizon and big sky", "全景叙事"],
+  ["top-down flat lay composition inside a decorative border", "俯视平铺"],
+  ["diagonal dynamic composition with a clear focal path", "对角动势"],
+  ["symmetrical central composition, subject front and center", "对称居中"],
+  ["medium shot with subject framed by foreground elements", "中景框景"],
 ];
 const SLOT_COLOR_OPTIONS = [
-  ["warm red and gold color palette", "暖红金"],
-  ["cool blue and silver color palette", "冷蓝银"],
-  ["soft pastel color palette", "柔和粉彩"],
-  ["high contrast festive color palette", "高对比节日"],
-  ["muted earthy vintage color palette", "泥土复古"],
-  ["candy bright cheerful color palette", "糖果亮色"],
+  ["wine red and mustard gold on cream base, gold as accent", "酒红芥末金"],
+  ["deep teal and warm silver-grey, moonlit cool harmony", "青蓝月光"],
+  ["soft pastel pink, mint and cream, airy and gentle", "粉彩轻盈"],
+  ["high contrast festive red and green with black outline accents", "红绿节日"],
+  ["muted terracotta, olive and oatmeal, earthy vintage", "泥土复古"],
+  ["candy bright primary colors, playful and saturated", "糖果亮色"],
 ];
 
 // 示例图(每画风一张,服务端懒生成):{style: url},未就绪时轮询补
