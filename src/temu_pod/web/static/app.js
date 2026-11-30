@@ -31,6 +31,8 @@ const state = {
   refSelected: null,  // 选中的参考图名字;null = 纯文生图
   refImagesLoaded: false,
   genStyle: "random",
+  buckets: null,
+  bucketsLoaded: false,
   pipeline: { run: null, pollTimer: null, subjectsByTheme: {}, examples: null, showGallery: false },
   filesGroup: false,   // 图库按主题分组视图
   filesLoaded: false,
@@ -121,6 +123,7 @@ function showTab(name) {
   if (name === "gen" && !state.refImagesLoaded) loadRefImages();
   if (name === "pipeline" && !state.genPromptsLoaded) loadGenPrompts();
   if (name === "pipeline" && !state.refImagesLoaded) loadRefImages();
+  if (name === "pipeline" && !state.bucketsLoaded) loadBuckets();
   if (name === "files" && !state.filesLoaded) loadFiles();
   if (name === "history") loadHistory();
 }
@@ -948,6 +951,97 @@ async function saveLogin() {
   }
 }
 
+// ---- 流水线:内容翼配置 ----
+
+async function loadBuckets() {
+  try {
+    const body = await api("/api/gen-buckets");
+    state.buckets = body.buckets || [];
+  } catch (err) {
+    setStatus(`读取内容翼失败:${err.message}`, "error");
+    state.buckets = [];
+  }
+  state.bucketsLoaded = true;
+  renderBucketTable();
+}
+
+function renderBucketTable() {
+  const tbody = document.getElementById("pl-buckets");
+  tbody.replaceChildren(
+    ...(state.buckets || []).map((bucket, index) => {
+      const tr = el("tr");
+      tr.dataset.index = String(index);
+
+      const enabledTd = el("td");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = bucket.enabled !== false;
+      checkbox.dataset.field = "enabled";
+      enabledTd.append(checkbox);
+
+      const nameTd = el("td");
+      const name = el("input", "", bucket.name);
+      name.dataset.field = "name";
+      nameTd.append(name);
+
+      const weightTd = el("td");
+      const weight = el("input", "");
+      weight.type = "number";
+      weight.min = "0";
+      weight.max = "100";
+      weight.value = String(bucket.weight ?? 10);
+      weight.dataset.field = "weight";
+      weightTd.append(weight);
+
+      const scopeTd = el("td");
+      const scope = el("input", "", bucket.scope || "");
+      scope.dataset.field = "scope";
+      scope.style.width = "100%";
+      scopeTd.append(scope);
+
+      tr.append(enabledTd, nameTd, weightTd, scopeTd);
+      return tr;
+    })
+  );
+}
+
+async function saveBuckets() {
+  const buckets = [];
+  for (const row of document.querySelectorAll("#pl-buckets tr")) {
+    const bucket = { enabled: row.querySelector('[data-field="enabled"]').checked };
+    for (const input of row.querySelectorAll("input[data-field]")) {
+      if (input.dataset.field === "enabled") continue;
+      bucket[input.dataset.field] =
+        input.dataset.field === "weight" ? Number(input.value) || 0 : input.value.trim();
+    }
+    bucket.code = state.buckets[Number(row.dataset.index)].code;
+    buckets.push(bucket);
+  }
+  try {
+    const body = await api("/api/gen-buckets", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ buckets }),
+    });
+    state.buckets = body.buckets;
+    renderBucketTable();
+    setStatus("翼配置已保存", "ok");
+  } catch (err) {
+    setStatus(`保存翼配置失败:${err.message}`, "error");
+  }
+}
+
+function plMode() {
+  const picked = document.querySelector('input[name="pl-mode"]:checked');
+  return picked ? picked.value : "buckets";
+}
+
+function renderPlMode() {
+  const free = plMode() === "free";
+  document.getElementById("pl-buckets-box").hidden = free;
+  document.getElementById("pl-free-box").hidden = !free;
+}
+
 // ---- 流水线:主题 → 主体 → 6 槽量产 ----
 
 function plRun() {
@@ -955,21 +1049,36 @@ function plRun() {
 }
 
 async function plStart() {
-  const seed = document.getElementById("pl-seed").value.trim();
-  const count = Math.max(1, Math.min(20, Number(document.getElementById("pl-count").value) || 8));
-  const refImage = document.getElementById("pl-ref").value || undefined;
-  if (!seed && !refImage) {
-    setStatus("方向种子和参考图至少要填一个", "error");
-    return;
+  const mode = plMode();
+  const body = { mode, auto: document.getElementById("pl-auto").checked };
+  if (mode === "buckets") {
+    body.total = Math.max(1, Math.min(60, Number(document.getElementById("pl-total").value) || 12));
+    if (!(state.buckets || []).some((b) => b.enabled !== false && Number(b.weight) > 0)) {
+      setStatus("至少启用一个权重 > 0 的翼", "error");
+      return;
+    }
+  } else {
+    const seed = document.getElementById("pl-seed").value.trim();
+    const refImage = document.getElementById("pl-ref").value || undefined;
+    if (!seed && !refImage) {
+      setStatus("方向种子和参考图至少要填一个", "error");
+      return;
+    }
+    body.seed = seed;
+    body.count = Math.max(1, Math.min(20, Number(document.getElementById("pl-count").value) || 8));
+    body.refImage = refImage;
   }
-  const button = document.getElementById("pl-start");
+  const button = document.getElementById(mode === "buckets" ? "pl-start" : "pl-start-free");
   button.disabled = true;
-  setStatus(refImage ? "正在看图 brainstorm 主题…" : "正在 brainstorm 主题…", "busy");
+  setStatus(
+    mode === "buckets" ? "正在按翼 brainstorm 主题(每翼一次,稍慢)…" : "正在 brainstorm 主题…",
+    "busy"
+  );
   try {
     const run = await api("/api/pipeline/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ seed, count, auto: document.getElementById("pl-auto").checked, refImage }),
+      body: JSON.stringify(body),
     });
     state.pipeline.run = run;
     state.pipeline.subjectsByTheme = {};
@@ -1034,6 +1143,7 @@ function renderPipelineThemes() {
       return card;
     }
     const card = el("li", theme.selected === false ? "pick-card" : "pick-card selected");
+    if (theme.bucketName) card.append(el("p", "card-bucket", theme.bucketName));
     card.append(el("p", "card-title", theme.name || "(未命名)"));
     if (theme.promptCn) card.append(el("p", "card-cn", theme.promptCn));
     card.append(el("p", "card-en", theme.prompt));
@@ -1986,6 +2096,12 @@ function bind() {
   document.getElementById("files-refresh").addEventListener("click", () => loadFiles(true));
   document.getElementById("files-group").addEventListener("click", toggleFilesGroup);
   document.getElementById("pl-start").addEventListener("click", plStart);
+  document.getElementById("pl-start-free").addEventListener("click", plStart);
+  document.getElementById("pl-buckets-save").addEventListener("click", saveBuckets);
+  for (const radio of document.querySelectorAll('input[name="pl-mode"]')) {
+    radio.addEventListener("change", renderPlMode);
+  }
+  renderPlMode();
   document.getElementById("pl-theme-custom").addEventListener("click", plAddCustomTheme);
   document.getElementById("pl-themes-confirm").addEventListener("click", plConfirmThemes);
   document.getElementById("pl-subjects-confirm").addEventListener("click", plConfirmSubjects);

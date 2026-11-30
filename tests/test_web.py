@@ -1958,7 +1958,13 @@ def test_pipeline_auto_mode_and_chat_failure(web, monkeypatch):
 def test_pipeline_requires_seed_and_valid_stages(web):
     _pipeline_provider(web.settings)
     client = httpx.Client()
-    assert client.post(f"{web.base}/api/pipeline/runs", json={}).status_code == 400
+    # 空 body = 默认按翼模式,合法
+    ok = client.post(f"{web.base}/api/pipeline/runs", json={})
+    assert ok.status_code == 200 and ok.json()["mode"] == "buckets"
+    # 自由模式缺 seed/ref 才 400
+    assert (
+        client.post(f"{web.base}/api/pipeline/runs", json={"mode": "free"}).status_code == 400
+    )
     assert client.get(f"{web.base}/api/pipeline/runs/ghost-1").status_code == 404
 
 
@@ -2110,8 +2116,11 @@ def test_pipeline_run_with_reference_image(web, monkeypatch):
     assert run["proposedThemes"][0]["name"] == "看图主题"
     assert seen["images"] and seen["images"][0].startswith("data:image/png;base64,")
 
-    # seed 和参考图都没有 → 400
-    assert httpx.Client().post(f"{web.base}/api/pipeline/runs", json={}).status_code == 400
+    # 自由模式下 seed 和参考图都没有 → 400
+    assert (
+        httpx.Client().post(f"{web.base}/api/pipeline/runs", json={"mode": "free"}).status_code
+        == 400
+    )
 
 
 def test_generate_always_sends_flat_2d_suffix(web, monkeypatch):
@@ -2179,3 +2188,83 @@ def test_generate_with_ratio_and_style(web, monkeypatch):
         ).status_code
         == 400
     )
+
+
+# ---- 内容翼路由与按翼流水线 ----
+
+
+def test_gen_buckets_roundtrip(web):
+    buckets = httpx.get(f"{web.base}/api/gen-buckets").json()["buckets"]
+    assert len(buckets) == 10  # 默认 10 翼
+    assert buckets[0]["code"] == "christmas"
+
+    buckets[0]["weight"] = 35
+    buckets[9]["enabled"] = False
+    saved = httpx.put(f"{web.base}/api/gen-buckets", json={"buckets": buckets}).json()["buckets"]
+    assert saved[0]["weight"] == 35
+    assert saved[9]["enabled"] is False
+    # 重启后仍在
+    again = httpx.get(f"{web.base}/api/gen-buckets").json()["buckets"]
+    assert again[0]["weight"] == 35
+
+
+def test_pipeline_buckets_mode(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    seen_prompts: list = []
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        content = messages[0]["content"]
+        seen_prompts.append(content)
+        if "内容翼" in content:
+            # 按翼 brainstorm:返回该翼的两个主题
+            return image_gen.ChatResult(
+                True,
+                '[{"name": "翼主题一", "prompt": "bucket theme one", "promptCn": "翼主题一"},'
+                ' {"name": "翼主题二", "prompt": "bucket theme two", "promptCn": "翼主题二"}]',
+            )
+        return image_gen.ChatResult(True, '[{"name": "主体", "prompt": "subject", "story": "doing something", "promptCn": "主体"}]')
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    client = httpx.Client()
+
+    # 只启用 2 个翼,各 50 权重,total=4 -> 每翼 2 个主题
+    buckets = httpx.get(f"{web.base}/api/gen-buckets").json()["buckets"]
+    for b in buckets:
+        b["enabled"] = b["code"] in ("christmas", "evergreen")
+        b["weight"] = 50
+    httpx.put(f"{web.base}/api/gen-buckets", json={"buckets": buckets})
+
+    run = client.post(f"{web.base}/api/pipeline/runs", json={"mode": "buckets", "total": 4}).json()
+    assert run["mode"] == "buckets"
+    assert run["allocation"] == {"christmas": 2, "evergreen": 2}
+    assert len(run["proposedThemes"]) == 4
+    assert {t["bucket"] for t in run["proposedThemes"]} == {"christmas", "evergreen"}
+    # 每个翼的 brainstorm prompt 都带了内容范围
+    bucket_prompts = [p for p in seen_prompts if "内容翼" in p]
+    assert len(bucket_prompts) == 2
+    assert any("圣诞老人装备" in p for p in bucket_prompts)
+
+    # 确认主题 -> 主体展开带上翼范围
+    run = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/themes",
+        json={"themes": run["proposedThemes"][:2]},
+    ).json()
+    result = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/subjects/brainstorm",
+        json={"themeId": run["themes"][0]["id"]},
+    ).json()
+    assert result["subjects"]
+    subject_prompt = [p for p in seen_prompts if "小故事场景" in p][-1]
+    assert "圣诞老人装备" in subject_prompt  # props 取材范围进了主体 prompt
+
+
+def test_frontend_has_bucket_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/gen-buckets" in source
+    assert "loadBuckets" in source and "saveBuckets" in source
+    assert "allocate" not in source  # 分配在服务端
+    assert 'id="pl-buckets"' in html
+    assert 'id="pl-total"' in html
+    assert 'id="pl-buckets-save"' in html
+    assert 'name="pl-mode"' in html

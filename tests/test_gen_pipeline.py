@@ -523,3 +523,50 @@ def test_no_white_bg_constraint_everywhere():
     assert image_gen.NO_WHITE_BG_MODIFIER in image_gen.vary_prompt("x", rng=_random.Random(1))
     assert image_gen.NO_WHITE_BG_MODIFIER in gen_pipeline.style_example_prompt(image_gen.STYLE_MODIFIERS[0])
     assert "不要纯白" in gen_pipeline._SUBJECT_PROMPT
+
+
+# ---- 内容翼:分配与按翼 brainstorm ----
+
+
+def test_allocate_themes_by_weight():
+    buckets = [
+        {"code": "a", "weight": 50},
+        {"code": "b", "weight": 30},
+        {"code": "c", "weight": 20},
+        {"code": "d", "weight": 0},       # 权重 0 不参与
+        {"code": "e", "weight": 10, "enabled": False},  # 禁用不参与
+    ]
+    alloc = gen_pipeline.allocate_themes(buckets, 10)
+    assert alloc == {"a": 5, "b": 3, "c": 2}
+    # 最大余数法:floor 后 b(0.9)、c(0.6) 各补 1
+    assert gen_pipeline.allocate_themes(buckets, 3) == {"a": 1, "b": 1, "c": 1}
+    assert gen_pipeline.allocate_themes([], 10) == {}
+
+
+def test_allocate_default_buckets_20():
+    from temu_pod.settings import DEFAULT_BUCKETS
+
+    alloc = gen_pipeline.allocate_themes([dict(b.__dict__) for b in DEFAULT_BUCKETS], 20)
+    assert sum(alloc.values()) == 20
+    assert alloc["christmas"] == 4 and alloc["evergreen"] == 4  # 两个 20% 翼
+
+
+def test_brainstorm_bucket_themes_scopes_prompt(monkeypatch):
+    seen: dict = {}
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        seen["prompt"] = messages[0]["content"]
+        return image_gen.ChatResult(True, '[{"name": "雪夜彩灯", "prompt": "snowy night lights", "promptCn": "雪夜彩灯"}]')
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    outcome = gen_pipeline.brainstorm_bucket_themes(
+        _provider(), {"code": "christmas", "name": "圣诞", "scope": "彩灯/姜饼/雪夜器物"}, 3
+    )
+    assert "圣诞" in seen["prompt"] and "彩灯/姜饼/雪夜器物" in seen["prompt"]
+    assert outcome["themes"][0]["bucket"] == "christmas"
+    assert outcome["themes"][0]["bucketName"] == "圣诞"
+
+
+def test_subject_prompt_scopes_props():
+    assert "{scope}" in gen_pipeline._SUBJECT_PROMPT
+    assert "内容范围" in gen_pipeline._SUBJECT_PROMPT

@@ -30,7 +30,13 @@ from temu_pod.config import PUBLIC_ASSET_BASE_URL, data_dir
 from temu_pod.gallery import ALLOWED_SUFFIXES
 from temu_pod.models import MockupImage, tokens_from_browser_json
 from temu_pod.pipeline import PublishUncertain, publish_and_wait, sync_job
-from temu_pod.settings import AppConfig, GenTheme, ImageProvider, validate_config
+from temu_pod.settings import (
+    DEFAULT_BUCKETS,
+    AppConfig,
+    GenTheme,
+    ImageProvider,
+    validate_config,
+)
 from temu_pod.tasks import (
     PHASE_FAILED,
     PHASE_PUBLISHING,
@@ -454,6 +460,24 @@ class Handler(BaseHTTPRequestHandler):
         config = self.context.settings.load()
         self._send_json({"providers": [_provider_dict(p) for p in config.image_providers]})
 
+    def _get_gen_buckets(self, params: dict, query: dict) -> None:
+        config = self.context.settings.load()
+        buckets = config.gen_buckets or DEFAULT_BUCKETS
+        self._send_json({"buckets": [b.__dict__ for b in buckets]})
+
+    def _put_gen_buckets(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        raw = body.get("buckets")
+        if not isinstance(raw, list) or not raw:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "buckets 必须是非空数组")
+        buckets = AppConfig._gen_buckets_from(raw)  # noqa: SLF001
+        config = replace(self.context.settings.load(), gen_buckets=buckets)
+        problems = validate_config(config)
+        if problems:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
+        self.context.settings.save(config)
+        self._send_json({"buckets": [b.__dict__ for b in config.gen_buckets]})
+
     def _get_gen_prompts(self, params: dict, query: dict) -> None:
         config = self.context.settings.load()
         self._send_json({"prompts": list(config.gen_prompts)})
@@ -754,19 +778,50 @@ class Handler(BaseHTTPRequestHandler):
         if ref_name:
             ref_path = _ref_image_path(self.context, {"name": str(ref_name)})
             ref_b64 = base64.b64encode(ref_path.read_bytes()).decode()
-        if not seed and not ref_b64:
-            raise _ApiError(HTTPStatus.BAD_REQUEST, "seed 和参考图至少要有一个")
         provider = self._pick_gen_provider()
+        mode = str(body.get("mode") or ("free" if (seed or ref_b64) else "buckets"))
         run = gen_pipeline.create_run(
             self._pipeline_root(), seed, auto=bool(body.get("auto"))
         )
+        run["mode"] = mode
         run["refImage"] = bool(ref_b64)
-        outcome = gen_pipeline.brainstorm_themes(provider, run["seed"], ref_b64=ref_b64)
-        run["proposedThemesError"] = outcome["error"]
-        if run["auto"]:
-            gen_pipeline.confirm_themes(run, outcome["themes"])
+
+        if mode == "buckets":
+            total = _positive_int(body.get("total", 12), "total")
+            if total > 60:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "total 最多 60")
+            config = self.context.settings.load()
+            buckets = [b.__dict__ for b in (config.gen_buckets or DEFAULT_BUCKETS)]
+            buckets = [b for b in buckets if b.get("enabled", True)]
+            if not buckets:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "没有启用的内容翼")
+            allocation = gen_pipeline.allocate_themes(buckets, total)
+            run["buckets"] = buckets
+            run["allocation"] = allocation
+            errors = []
+            proposed = []
+            for bucket in buckets:
+                count = allocation.get(bucket["code"], 0)
+                if not count:
+                    continue
+                outcome = gen_pipeline.brainstorm_bucket_themes(provider, bucket, count)
+                if outcome["error"]:
+                    errors.append(f"{bucket['name']}:{outcome['error']}")
+                proposed.extend(outcome["themes"])
+            run["proposedThemesError"] = "；".join(errors) if errors else None
+            if run["auto"]:
+                gen_pipeline.confirm_themes(run, proposed)
+            else:
+                run["proposedThemes"] = proposed
         else:
-            run["proposedThemes"] = outcome["themes"]
+            if not seed and not ref_b64:
+                raise _ApiError(HTTPStatus.BAD_REQUEST, "自由模式下 seed 和参考图至少要有一个")
+            outcome = gen_pipeline.brainstorm_themes(provider, run["seed"], ref_b64=ref_b64)
+            run["proposedThemesError"] = outcome["error"]
+            if run["auto"]:
+                gen_pipeline.confirm_themes(run, outcome["themes"])
+            else:
+                run["proposedThemes"] = outcome["themes"]
         gen_pipeline.save_run(self._pipeline_root(), run)
         self._send_json(run)
 
@@ -804,6 +859,11 @@ class Handler(BaseHTTPRequestHandler):
         if theme is None:
             raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到主题 {theme_id}")
         config = self.context.settings.load()
+        theme = dict(theme)
+        for bucket in run.get("buckets") or []:
+            if bucket.get("code") == theme.get("bucket"):
+                theme["scope"] = bucket.get("scope")
+                break
         result = gen_pipeline.brainstorm_subjects(
             self._pick_gen_provider(), theme, config.title.blocked_words
         )
@@ -972,7 +1032,12 @@ class Handler(BaseHTTPRequestHandler):
     def _put_config(self, params: dict, query: dict) -> None:
         raw = self._read_json()
         config = AppConfig.from_dict(raw)
-        if "imageProviders" not in raw or "genPrompts" not in raw or "genThemes" not in raw:
+        if (
+            "imageProviders" not in raw
+            or "genPrompts" not in raw
+            or "genThemes" not in raw
+            or "genBuckets" not in raw
+        ):
             # 旧前端/手写的保存不带这几段:保留库里现有的,别顺手把 key 和提示词抹掉
             existing = self.context.settings.load()
             config = replace(
@@ -982,6 +1047,7 @@ class Handler(BaseHTTPRequestHandler):
                 else config.image_providers,
                 gen_prompts=existing.gen_prompts if "genPrompts" not in raw else config.gen_prompts,
                 gen_themes=existing.gen_themes if "genThemes" not in raw else config.gen_themes,
+                gen_buckets=existing.gen_buckets if "genBuckets" not in raw else config.gen_buckets,
             )
         problems = validate_config(config)
         if problems:
@@ -1376,6 +1442,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/media$"), "_get_media"),
     ("GET", re.compile(r"^/api/providers$"), "_get_providers"),
     ("GET", re.compile(r"^/api/gen-prompts$"), "_get_gen_prompts"),
+    ("GET", re.compile(r"^/api/gen-buckets$"), "_get_gen_buckets"),
     ("GET", re.compile(r"^/api/ref-images$"), "_get_ref_images"),
     ("GET", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_get_ref_image"),
     ("GET", re.compile(r"^/api/login$"), "_get_login"),
@@ -1384,6 +1451,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("PUT", re.compile(r"^/api/config$"), "_put_config"),
     ("PUT", re.compile(r"^/api/providers$"), "_put_providers"),
     ("PUT", re.compile(r"^/api/gen-prompts$"), "_put_gen_prompts"),
+    ("PUT", re.compile(r"^/api/gen-buckets$"), "_put_gen_buckets"),
     ("POST", re.compile(r"^/api/login$"), "_post_login"),
     ("POST", re.compile(r"^/api/ref-images$"), "_post_ref_image"),
     ("POST", re.compile(r"^/api/generate$"), "_post_generate"),

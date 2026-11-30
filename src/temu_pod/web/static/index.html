@@ -132,24 +132,47 @@
     <!-- 流水线 -->
     <section id="tab-pipeline" hidden>
       <div class="card">
-        <h2>Stage 1 · 主题 brainstorm</h2>
-        <div class="row">
-          <label class="grow">方向种子
-            <input id="pl-seed" type="text" placeholder="例如:圣诞节,地垫和化妆包,美式乡村风">
-          </label>
-          <label>参考图(可选,看图出主题)
-            <select id="pl-ref"></select>
-          </label>
-          <label>数量
-            <input id="pl-count" type="number" min="1" max="20" value="8">
-          </label>
-          <label class="check">
-            <input id="pl-auto" type="checkbox">
-            全自动(跳过层间确认)
-          </label>
-          <button id="pl-start" type="button" class="primary">开始</button>
+        <h2>Stage 1 · 主题(按翼分配)</h2>
+        <p class="hint">
+          模式:
+          <label class="check"><input type="radio" name="pl-mode" value="buckets" checked> 按翼分配(推荐)</label>
+          <label class="check"><input type="radio" name="pl-mode" value="free"> 自由方向/看图</label>
+        </p>
+        <div id="pl-buckets-box">
+          <p class="hint">启用要用的翼、调权重(相对比例,不必凑 100)、可改内容范围;改完点「保存翼配置」。</p>
+          <table class="table" id="pl-bucket-table">
+            <thead>
+              <tr><th>启用</th><th>翼</th><th>权重%</th><th>内容范围(元素池)</th></tr>
+            </thead>
+            <tbody id="pl-buckets"></tbody>
+          </table>
+          <p class="row">
+            <button id="pl-buckets-save" type="button">保存翼配置</button>
+            <label>总主题数
+              <input id="pl-total" type="number" min="1" max="60" value="12">
+            </label>
+            <label class="check">
+              <input id="pl-auto" type="checkbox">
+              全自动(跳过层间确认)
+            </label>
+            <button id="pl-start" type="button" class="primary">开始</button>
+          </p>
         </div>
-        <p class="hint">也可以从常用提示词选:<select id="pl-seed-pick"></select>(在「生成」页维护)</p>
+        <div id="pl-free-box" hidden>
+          <div class="row">
+            <label class="grow">方向种子
+              <input id="pl-seed" type="text" placeholder="例如:圣诞节,地垫和化妆包,美式乡村风">
+            </label>
+            <label>参考图(可选,看图出主题)
+              <select id="pl-ref"></select>
+            </label>
+            <label>数量
+              <input id="pl-count" type="number" min="1" max="20" value="8">
+            </label>
+            <button id="pl-start-free" type="button" class="primary">开始</button>
+          </div>
+          <p class="hint">也可以从常用提示词选:<select id="pl-seed-pick"></select>(在「生成」页维护)</p>
+        </div>
         <p class="hint">点卡片选中/取消(默认全选);也可加自定义卡片,或从下方默认卡片点选加入。</p>
         <ul id="pl-themes" class="card-grid"></ul>
         <p id="pl-defaults" class="pl-defaults"></p>

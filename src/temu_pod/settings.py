@@ -81,6 +81,36 @@ class GenTheme:
 
 
 @dataclass(frozen=True)
+class BucketConfig:
+    """内容翼:流水线 Stage 1 按权重把主题分配到各翼。
+
+    scope 是该翼的内容范围(元素池),既是 brainstorm 的约束,
+    也是 Stage 2 主体辅助元素的取材来源。权重只是相对比例,
+    分配时按启用翼的权重归一化。
+    """
+
+    code: str
+    name: str
+    weight: int = 10
+    scope: str = ""
+    enabled: bool = True
+
+
+DEFAULT_BUCKETS: tuple[BucketConfig, ...] = (
+    BucketConfig("christmas", "圣诞", 20, "圣诞老人装备/冬青/槲寄生/彩灯/姜饼/雪夜器物+全部动物/文字/食品组合"),
+    BucketConfig("thanksgiving", "感恩节", 10, "南瓜/火鸡/秋叶/丰收器物/感恩文字"),
+    BucketConfig("newyear", "新年(元旦)", 4, "金星星/彩带/倒计时/新年文字"),
+    BucketConfig("cny", "春节", 12, "红金/灯笼/祥云/生肖动物/春节文字"),
+    BucketConfig("valentine", "情人节", 10, "爱心/玫瑰/成双成对/告白文字"),
+    BucketConfig("stpatrick", "圣帕特里克", 4, "三叶草/绿色系/爱尔兰风文字"),
+    BucketConfig("easter", "复活节", 4, "彩蛋/兔子/春色花卉/复活节文字"),
+    BucketConfig("spring", "春日", 6, "春花/新芽/春季动物(无节日绑定)"),
+    BucketConfig("evergreen", "常青翼", 20, "全年可卖:门口萌宠、农舍风、植物纹样、几何纹、家居器物、爱好主题"),
+    BucketConfig("humor", "幽默文案", 10, "纯文字款:宠物梗/家居梗/门垫霸榜句式(Nice Butt 类)"),
+)
+
+
+@dataclass(frozen=True)
 class AppConfig:
     title: TitleRules = field(default_factory=TitleRules)
     categories: tuple[CategoryMap, ...] = ()
@@ -89,6 +119,8 @@ class AppConfig:
     gen_prompts: tuple[str, ...] = ()
     # 主题库:流水线的持久资产
     gen_themes: tuple[GenTheme, ...] = ()
+    # 内容翼配置;空元组 = 用内置默认 10 翼
+    gen_buckets: tuple[BucketConfig, ...] = ()
 
     def provider_for(self, name: str) -> ImageProvider | None:
         for provider in self.image_providers:
@@ -150,6 +182,16 @@ class AppConfig:
                 {"id": theme.id, "name": theme.name, "prompt": theme.prompt}
                 for theme in self.gen_themes
             ],
+            "genBuckets": [
+                {
+                    "code": b.code,
+                    "name": b.name,
+                    "weight": b.weight,
+                    "scope": b.scope,
+                    "enabled": b.enabled,
+                }
+                for b in self.gen_buckets
+            ],
         }
 
     @classmethod
@@ -198,6 +240,7 @@ class AppConfig:
             image_providers=cls._image_providers_from(data.get("imageProviders")),
             gen_prompts=cls._gen_prompts_from(data.get("genPrompts")),
             gen_themes=cls._gen_themes_from(data.get("genThemes")),
+            gen_buckets=cls._gen_buckets_from(data.get("genBuckets")),
         )
 
     @staticmethod
@@ -230,6 +273,30 @@ class AppConfig:
             if isinstance(item, str) and item.strip():
                 prompts.append(item.strip())
         return tuple(prompts)
+
+    @staticmethod
+    def _gen_buckets_from(data: object) -> tuple[BucketConfig, ...]:
+        if not isinstance(data, list):
+            return ()
+        buckets: list[BucketConfig] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            code = str(item.get("code") or "").strip()
+            name = str(item.get("name") or "").strip()
+            if not code or not name:
+                continue
+            weight = _as_int(item.get("weight"))
+            buckets.append(
+                BucketConfig(
+                    code=code,
+                    name=name,
+                    weight=weight if weight is not None and weight >= 0 else 10,
+                    scope=str(item.get("scope") or "").strip(),
+                    enabled=item.get("enabled") is not False,
+                )
+            )
+        return tuple(buckets)
 
     @staticmethod
     def _image_providers_from(data: object) -> tuple[ImageProvider, ...]:
@@ -340,6 +407,18 @@ def validate_config(config: AppConfig) -> list[str]:
             problems.append(f"常用提示词超长(>500 字):{prompt[:30]}…")
     if len(config.gen_prompts) > 100:
         problems.append("常用提示词最多 100 条")
+
+    seen_bucket_codes: set[str] = set()
+    for bucket in config.gen_buckets:
+        if not bucket.code.strip():
+            problems.append("内容翼缺少代号")
+        if bucket.code in seen_bucket_codes:
+            problems.append(f"内容翼代号重复:{bucket.code}")
+        seen_bucket_codes.add(bucket.code)
+        if not bucket.name.strip():
+            problems.append(f"内容翼 {bucket.code} 缺少名称")
+        if not (0 <= bucket.weight <= 100):
+            problems.append(f"内容翼 {bucket.name} 的权重 {bucket.weight} 超出 0-100")
 
     seen_theme_ids: set[int] = set()
     seen_theme_names: set[str] = set()

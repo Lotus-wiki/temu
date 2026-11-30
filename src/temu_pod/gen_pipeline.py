@@ -154,6 +154,9 @@ def create_run(root: Path, seed: str, auto: bool) -> dict:
         "seed": seed,
         "auto": auto,
         "stage": STAGE_THEMES,
+        "mode": "buckets",      # buckets=按翼分配;free=自由方向/看图
+        "buckets": [],          # 本次用的翼配置快照
+        "allocation": {},       # 翼代号 -> 主题数
         "proposedThemes": [],   # brainstorm 出来、待确认
         "themes": [],           # 已确认(含用户手改)
         "proposedSubjects": {},  # themeId -> 待确认主体列表
@@ -188,6 +191,69 @@ def _next_theme_id(run: dict) -> int:
 def _next_subject_id(run: dict) -> int:
     ids = [s["id"] for s in run["subjects"]]
     return (max(ids) if ids else 0) + 1
+
+
+def allocate_themes(buckets: list[dict], total: int) -> dict[str, int]:
+    """按权重把 total 个主题分到各启用翼(最大余数法,权重为 0 或禁用的不参与)。
+
+    返回 {翼代号: 数量},只含分到 >=1 个的翼。
+    """
+    active = [b for b in buckets if b.get("enabled", True) and int(b.get("weight") or 0) > 0]
+    if not active or total < 1:
+        return {}
+    weight_sum = sum(int(b["weight"]) for b in active)
+    quotas = []
+    for bucket in active:
+        raw = total * int(bucket["weight"]) / weight_sum
+        quotas.append((bucket["code"], int(raw), raw - int(raw)))
+    # 先 Floor,再按小数余数从大到小补到 total
+    allocation = {code: count for code, count, _ in quotas if count > 0}
+    remainder = total - sum(allocation.values())
+    for code, _, frac in sorted(quotas, key=lambda q: -q[2]):
+        if remainder <= 0:
+            break
+        allocation[code] = allocation.get(code, 0) + 1
+        remainder -= 1
+    return allocation
+
+
+_BUCKET_THEME_PROMPT = """你是跨境电商 POD(按需印制)印花图案设计师,面向欧美市场设计地垫/化妆包图案。
+当前内容翼:{name}(内容范围:{scope})。
+为该翼设计 {count} 个差异化主题,要求:主题必须落在内容范围内;避开一切知名 IP/品牌/卡通形象;
+所有图案必须 2D 平面效果,严禁 3D 渲染/浮雕/立体/写实光影类描述;每个主题一句话英文生图方向。
+只输出 JSON 数组,每项 {{"name": 中文主题名, "prompt": 英文生图方向, "promptCn": 用中文一句话描述画面}}。
+不要输出任何其他文字。"""
+
+
+def brainstorm_bucket_themes(
+    provider: ImageProvider, bucket: dict, count: int
+) -> dict:
+    """单个翼的主题 brainstorm:范围约束进 prompt。返回 {"themes": [...], "error": ...}。"""
+    messages = [
+        {
+            "role": "user",
+            "content": _BUCKET_THEME_PROMPT.format(
+                name=bucket.get("name") or bucket.get("code"),
+                scope=bucket.get("scope") or "不限",
+                count=count,
+            ),
+        }
+    ]
+    last_error = "模型没有返回可用的主题列表"
+    for _ in range(2):
+        result = image_gen.chat_completion(provider, messages)
+        if not result.ok:
+            last_error = result.error
+            continue
+        data = image_gen.extract_json(result.content)
+        themes = _normalize_themes(data)
+        for theme in themes:
+            theme["bucket"] = bucket.get("code", "")
+            theme["bucketName"] = bucket.get("name", "")
+        if themes:
+            return {"themes": themes, "error": None}
+        last_error = "模型输出解析不出主题 JSON"
+    return {"themes": [], "error": last_error}
 
 
 _THEME_REF_PROMPT = """参考上传图片的画面内容与风格,为跨境电商 POD 印花(地垫/化妆包,欧美市场)设计 {count} 个可延展的图案主题。
@@ -259,7 +325,13 @@ def confirm_themes(run: dict, themes: list[dict]) -> None:
         prompt = str(item.get("prompt") or "").strip()
         if name and prompt:
             normalized.append(
-                {"name": name, "prompt": prompt, "promptCn": str(item.get("promptCn") or "").strip()}
+                {
+                    "name": name,
+                    "prompt": prompt,
+                    "promptCn": str(item.get("promptCn") or "").strip(),
+                    "bucket": str(item.get("bucket") or ""),
+                    "bucketName": str(item.get("bucketName") or ""),
+                }
             )
     run["themes"] = [
         {**theme, "id": index + 1} for index, theme in enumerate(normalized)
@@ -280,7 +352,7 @@ _SUBJECT_PROMPT = """图案主题:{name}({prompt})
 - story:英文故事梗概(1-2 句):谁 + 正在为什么而忙 + 谁在和它互动/环境怎么回应。
   必须有动作、有动机或关系,禁止静态摆拍(如 "holding a gift" 不合格,
   "racing across a log to beat the rain, while a hedgehog watches" 才合格)
-- props:3-5 个服务剧情的辅助元素英文清单
+- props:3-5 个服务剧情的辅助元素英文清单,必须优先从该翼内容范围取材:{scope}
 - scene:故事发生的场景一句,含前景、背景各至少一个元素;背景用有色或有纹理的表面,不要纯白
 - storyCn:中文一句话故事
 - promptCn:中文一句话描述画面
@@ -303,7 +375,9 @@ def brainstorm_subjects(
     messages = [
         {
             "role": "user",
-            "content": _SUBJECT_PROMPT.format(name=theme["name"], prompt=theme["prompt"]),
+            "content": _SUBJECT_PROMPT.format(
+                name=theme["name"], prompt=theme["prompt"], scope=theme.get("scope") or "不限",
+            ),
         }
     ]
     result = image_gen.chat_completion(provider, messages)

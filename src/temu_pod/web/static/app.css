@@ -881,3 +881,16 @@ label.check {
   gap: 6px;
   margin: 6px 0 12px;
 }
+
+/* ---- 翼配置与主题分组 ---- */
+
+#pl-buckets input[data-field="weight"] { width: 70px; }
+
+.card-bucket {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
