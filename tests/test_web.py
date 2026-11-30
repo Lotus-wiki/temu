@@ -2360,3 +2360,10 @@ def test_frontend_bucket_summary():
     assert "renderBucketSummary" in source
     assert "当前生效" in source
     assert 'id="pl-bucket-summary"' in html
+
+
+def test_frontend_subjects_accept_story_only():
+    """新 schema 主体可能只有 story 没有 prompt,前端确认逻辑不能把它滤掉。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "s.prompt || s.story" in source
+    assert "subject.prompt || subject.story" in source

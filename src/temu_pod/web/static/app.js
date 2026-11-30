@@ -1480,7 +1480,8 @@ function renderPipelineSubjects() {
   });
   box.replaceChildren(...groups);
   const anySelected = Object.values(state.pipeline.subjectsByTheme).some(
-    (bucket) => bucket.filter((s) => s.selected !== false && s.name && s.prompt).length
+    (bucket) =>
+      bucket.filter((s) => s.selected !== false && s.name && (s.prompt || s.story)).length
   );
   confirm.hidden = !anySelected;
 }
@@ -1490,7 +1491,8 @@ async function plConfirmSubjects() {
   const subjects = [];
   for (const bucket of Object.values(state.pipeline.subjectsByTheme)) {
     for (const subject of bucket) {
-      if (subject.selected !== false && subject.name && subject.prompt) {
+      // story 优先的新 schema 下 prompt 可缺省,有 story 就算有效主体
+      if (subject.selected !== false && subject.name && (subject.prompt || subject.story)) {
         subjects.push(subject);
       }
     }
