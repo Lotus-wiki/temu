@@ -151,6 +151,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        # 页面/JS/CSS 迭代快,必须让浏览器每次校验,否则新旧 HTML/JS 混跑
+        # 会出现「按钮消失/页面假死」这类灵异问题
+        self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         self.wfile.write(body)
 

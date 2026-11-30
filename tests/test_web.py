@@ -2345,3 +2345,10 @@ def test_frontend_has_pool_editor():
     assert 'id="pool-save"' in html
     assert 'id="pool-reset"' in html
     assert 'name="pool-kind"' in html
+
+
+def test_static_files_sent_with_no_cache(web):
+    """HTML/JS 迭代快,必须禁缓存,否则浏览器新旧混跑会出现按钮消失这类问题。"""
+    for path in ("/", "/static/app.js", "/static/app.css"):
+        response = httpx.get(f"{web.base}{path}")
+        assert response.headers.get("cache-control") == "no-cache", path
