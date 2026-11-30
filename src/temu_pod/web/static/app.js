@@ -979,9 +979,17 @@ function renderBucketTable() {
       checkbox.dataset.field = "enabled";
       enabledTd.append(checkbox);
 
+      const codeTd = el("td");
+      const code = el("input", "", bucket.code);
+      code.dataset.field = "code";
+      code.placeholder = "english-code";
+      code.style.width = "110px";
+      codeTd.append(code);
+
       const nameTd = el("td");
       const name = el("input", "", bucket.name);
       name.dataset.field = "name";
+      name.style.width = "90px";
       nameTd.append(name);
 
       const weightTd = el("td");
@@ -999,14 +1007,30 @@ function renderBucketTable() {
       scope.style.width = "100%";
       scopeTd.append(scope);
 
-      tr.append(enabledTd, nameTd, weightTd, scopeTd);
+      const actionsTd = el("td");
+      const remove = el("button", "danger", "删除");
+      remove.type = "button";
+      remove.addEventListener("click", () => {
+        state.buckets.splice(index, 1);
+        renderBucketTable();
+      });
+      actionsTd.append(remove);
+
+      tr.append(enabledTd, codeTd, nameTd, weightTd, scopeTd, actionsTd);
       return tr;
     })
   );
 }
 
+function addBucket() {
+  state.buckets = state.buckets || [];
+  state.buckets.push({ code: "", name: "", weight: 10, scope: "", enabled: true });
+  renderBucketTable();
+}
+
 async function saveBuckets() {
   const buckets = [];
+  const seenCodes = new Set();
   for (const row of document.querySelectorAll("#pl-buckets tr")) {
     const bucket = { enabled: row.querySelector('[data-field="enabled"]').checked };
     for (const input of row.querySelectorAll("input[data-field]")) {
@@ -1014,8 +1038,20 @@ async function saveBuckets() {
       bucket[input.dataset.field] =
         input.dataset.field === "weight" ? Number(input.value) || 0 : input.value.trim();
     }
-    bucket.code = state.buckets[Number(row.dataset.index)].code;
+    if (!bucket.code || !bucket.name) {
+      setStatus("每个翼都要填代号和名称", "error");
+      return;
+    }
+    if (seenCodes.has(bucket.code)) {
+      setStatus(`翼代号重复:${bucket.code}`, "error");
+      return;
+    }
+    seenCodes.add(bucket.code);
     buckets.push(bucket);
+  }
+  if (!buckets.length) {
+    setStatus("至少保留一个翼", "error");
+    return;
   }
   try {
     const body = await api("/api/gen-buckets", {
@@ -2098,6 +2134,7 @@ function bind() {
   document.getElementById("pl-start").addEventListener("click", plStart);
   document.getElementById("pl-start-free").addEventListener("click", plStart);
   document.getElementById("pl-buckets-save").addEventListener("click", saveBuckets);
+  document.getElementById("pl-bucket-add").addEventListener("click", addBucket);
   for (const radio of document.querySelectorAll('input[name="pl-mode"]')) {
     radio.addEventListener("change", renderPlMode);
   }

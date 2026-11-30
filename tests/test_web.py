@@ -2268,3 +2268,11 @@ def test_frontend_has_bucket_controls():
     assert 'id="pl-total"' in html
     assert 'id="pl-buckets-save"' in html
     assert 'name="pl-mode"' in html
+
+
+def test_frontend_bucket_add_delete_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "addBucket" in source
+    assert 'id="pl-bucket-add"' in html
+    assert 'data-field="code"' in source or "bucket.code" in source

@@ -142,11 +142,12 @@
           <p class="hint">启用要用的翼、调权重(相对比例,不必凑 100)、可改内容范围;改完点「保存翼配置」。</p>
           <table class="table" id="pl-bucket-table">
             <thead>
-              <tr><th>启用</th><th>翼</th><th>权重%</th><th>内容范围(元素池)</th></tr>
+              <tr><th>启用</th><th>代号</th><th>翼</th><th>权重%</th><th>内容范围(元素池)</th><th></th></tr>
             </thead>
             <tbody id="pl-buckets"></tbody>
           </table>
           <p class="row">
+            <button id="pl-bucket-add" type="button">添加翼</button>
             <button id="pl-buckets-save" type="button">保存翼配置</button>
             <label>总主题数
               <input id="pl-total" type="number" min="1" max="60" value="12">
