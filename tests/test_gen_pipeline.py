@@ -444,12 +444,14 @@ def test_llm_prompts_require_flat_2d():
 def test_slot_prompt_assembles_full_recipe():
     subject = {
         "prompt": "a red fox mid-leap",
+        "story": "racing home before the storm",
         "props": ["acorns", "pinecones", "a hedgehog"],
         "scene": "misty birch forest, foreground ferns",
     }
     prompt = gen_pipeline.slot_prompt(subject, gen_pipeline.GLOBAL_SLOTS[0])
-    assert prompt.startswith("a red fox mid-leap")
-    assert "surrounded by secondary elements: acorns, pinecones, a hedgehog" in prompt
+    assert prompt.startswith("story moment: racing home before the storm")  # 故事打头
+    assert "a red fox mid-leap" in prompt
+    assert "story-relevant elements: acorns, pinecones, a hedgehog" in prompt
     assert "scene: misty birch forest, foreground ferns" in prompt
     assert image_gen.FLAT_2D_MODIFIER in prompt
     # 老形态(无 props/scene)也能工作
@@ -463,12 +465,16 @@ def test_subjects_keep_props_and_scene(monkeypatch):
         return image_gen.ChatResult(
             True,
             '[{"name": "狐狸", "prompt": "a red fox mid-leap", '
-            '"props": ["acorns", "mushrooms"], "scene": "misty birch forest", "promptCn": "跃起的狐狸"}]',
+            '"story": "racing home before the storm while a hedgehog watches", '
+            '"props": ["acorns", "mushrooms"], "scene": "misty birch forest", '
+            '"storyCn": "赶在暴雨前回家,刺猬在旁围观", "promptCn": "跃起的狐狸"}]',
         )
 
     monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
     result = gen_pipeline.brainstorm_subjects(_provider(), {"name": "秋日", "prompt": "x"}, ())
     subject = result["subjects"][0]
+    assert subject["story"].startswith("racing home")
+    assert subject["storyCn"].startswith("赶在暴雨前")
     assert subject["props"] == ["acorns", "mushrooms"]
     assert subject["scene"] == "misty birch forest"
 
@@ -480,5 +486,27 @@ def test_subjects_keep_props_and_scene(monkeypatch):
 
 
 def test_llm_subject_prompt_asks_for_props_and_scene():
+    assert "story" in gen_pipeline._SUBJECT_PROMPT
     assert "props" in gen_pipeline._SUBJECT_PROMPT
     assert "scene" in gen_pipeline._SUBJECT_PROMPT
+    assert "小故事" in gen_pipeline._SUBJECT_PROMPT
+
+
+def test_subjects_story_only_without_prompt(monkeypatch):
+    """新 schema 下 LLM 可能只给 story 不给 prompt,主体不能因此被丢弃。"""
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        return image_gen.ChatResult(
+            True,
+            '[{"name": "松鼠", "story": "racing home with an acorn", "props": ["leaves"], "scene": "forest"}]',
+        )
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    result = gen_pipeline.brainstorm_subjects(_provider(), {"name": "秋日", "prompt": "x"}, ())
+    assert len(result["subjects"]) == 1
+    assert result["subjects"][0]["story"].startswith("racing")
+
+    run = _run_with_subjects(__import__("pathlib").Path(__import__("tempfile").mkdtemp()))
+    gen_pipeline.confirm_subjects(run, [{"name": "松鼠", "story": "racing home", "themeId": 1}])
+    assert len(run["subjects"]) == 1
+    prompt = gen_pipeline.slot_prompt(run["subjects"][0], gen_pipeline.GLOBAL_SLOTS[0])
+    assert prompt.startswith("story moment: racing home")

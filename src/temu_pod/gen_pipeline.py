@@ -275,13 +275,16 @@ def confirm_themes(run: dict, themes: list[dict]) -> None:
 _SUBJECT_PROMPT = """图案主题:{name}({prompt})
 展开成 5-6 个具体印花主体(如角色/场景/纹样),要求:
 避开知名 IP/品牌/卡通形象;所有主体必须 2D 平面效果,英文提示词里严禁 3D/浮雕/立体/写实渲染类词;
-每个主体给:
+每个主体是一个「小故事场景」,而不是孤立角色:
 - name:中文主体名
-- prompt:英文主体描述(动作/表情/材质/姿态,具体到"在做什么",不要只有名词)
-- props:3-5 个配套辅助元素的英文清单(道具/小生物/植物/环境物),让画面有细节密度
-- scene:一句英文场景描述,含前景、背景各至少一个元素
+- story:英文故事梗概(1-2 句):谁 + 正在为什么而忙 + 谁在和它互动/环境怎么回应。
+  必须有动作、有动机或关系,禁止静态摆拍(如 "holding a gift" 不合格,
+  "racing across a log to beat the rain, while a hedgehog watches" 才合格)
+- props:3-5 个服务剧情的辅助元素英文清单
+- scene:故事发生的场景一句,含前景、背景各至少一个元素
+- storyCn:中文一句话故事
 - promptCn:中文一句话描述画面
-只输出 JSON 数组,每项 {{"name":..., "prompt":..., "props":[...], "scene":..., "promptCn":...}}。
+只输出 JSON 数组,每项 {{"name":..., "story":..., "props":[...], "scene":..., "storyCn":..., "promptCn":...}}。
 不要输出其他文字。"""
 
 
@@ -314,9 +317,10 @@ def brainstorm_subjects(
             continue
         name = str(item.get("name") or "").strip()
         prompt = str(item.get("prompt") or "").strip()
-        if not name or not prompt:
+        story = str(item.get("story") or "").strip()
+        if not name or not (prompt or story):
             continue
-        hits = _hit_blocked(name, blocked_words) + _hit_blocked(prompt, blocked_words)
+        hits = _hit_blocked(name, blocked_words) + _hit_blocked(prompt, blocked_words) + _hit_blocked(story, blocked_words)
         if hits:
             rejected.append({"name": name, "words": sorted(set(hits))})
         else:
@@ -325,7 +329,9 @@ def brainstorm_subjects(
                 {
                     "name": name,
                     "prompt": prompt,
+                    "story": str(item.get("story") or "").strip(),
                     "promptCn": str(item.get("promptCn") or "").strip(),
+                    "storyCn": str(item.get("storyCn") or "").strip(),
                     "props": [str(pr).strip() for pr in props if str(pr).strip()][:6]
                     if isinstance(props, list)
                     else [],
@@ -341,14 +347,16 @@ def confirm_subjects(run: dict, subjects: list[dict]) -> None:
     for item in subjects:
         name = str(item.get("name") or "").strip()
         prompt = str(item.get("prompt") or "").strip()
-        if not name or not prompt:
+        if not name or not (prompt or str(item.get("story") or "").strip()):
             continue
         props = item.get("props")
         normalized.append(
             {
                 "name": name,
                 "prompt": prompt,
+                "story": str(item.get("story") or "").strip(),
                 "promptCn": str(item.get("promptCn") or "").strip(),
+                "storyCn": str(item.get("storyCn") or "").strip(),
                 "props": [str(pr).strip() for pr in props if str(pr).strip()][:6]
                 if isinstance(props, list)
                 else [],
@@ -431,10 +439,14 @@ def slot_prompt(subject: dict, slot: dict[str, str]) -> str:
 
     满铺/平铺类镜头下,道具清单天然成为纹样 inventory。
     """
-    parts = [str(subject.get("prompt") or "").strip()]
+    parts = []
+    story = str(subject.get("story") or "").strip()
+    if story:
+        parts.append(f"story moment: {story}")
+    parts.append(str(subject.get("prompt") or "").strip())
     props = [str(pr).strip() for pr in (subject.get("props") or []) if str(pr).strip()]
     if props:
-        parts.append("surrounded by secondary elements: " + ", ".join(props))
+        parts.append("story-relevant elements: " + ", ".join(props))
     scene = str(subject.get("scene") or "").strip()
     if scene:
         parts.append(f"scene: {scene}")

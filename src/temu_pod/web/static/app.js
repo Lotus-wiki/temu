@@ -1163,8 +1163,9 @@ function renderPipelineSubjects() {
         }
         const node = el("li", subject.selected === false ? "pick-card" : "pick-card selected");
         node.append(el("p", "card-title", subject.name || "(未命名)"));
+        if (subject.storyCn) node.append(el("p", "card-cn", subject.storyCn));
         if (subject.promptCn) node.append(el("p", "card-cn", subject.promptCn));
-        node.append(el("p", "card-en", subject.prompt));
+        node.append(el("p", "card-en", subject.story || subject.prompt));
         node.addEventListener("click", () => {
           subject.selected = subject.selected === false;
           renderPipelineSubjects();
