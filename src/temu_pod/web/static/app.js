@@ -1977,6 +1977,31 @@ async function deleteGenFile(file) {
   await loadFiles(true);
 }
 
+// ---- 配置页子页签 ----
+
+const CFG_TABS = {
+  platform: ["cfgtab-platform", "cfgtab-platform2"],
+  title: ["cfgtab-title"],
+  ai: ["cfgtab-ai"],
+  pools: ["cfgtab-pools"],
+};
+
+function showCfgTab(name) {
+  for (const button of document.querySelectorAll(".subnav button")) {
+    button.classList.toggle("active", button.dataset.cfgtab === name);
+  }
+  for (const ids of Object.values(CFG_TABS)) {
+    for (const id of ids) {
+      const node = document.getElementById(id);
+      if (node) node.hidden = true;
+    }
+  }
+  for (const id of CFG_TABS[name] || []) {
+    const node = document.getElementById(id);
+    if (node) node.hidden = false;
+  }
+}
+
 // ---- 配置 ----
 
 async function loadConfig() {
@@ -2381,6 +2406,9 @@ function bind() {
 
   document.getElementById("start").addEventListener("click", startRun);
   document.getElementById("save-config").addEventListener("click", saveConfig);
+  for (const button of document.querySelectorAll(".subnav button")) {
+    button.addEventListener("click", () => showCfgTab(button.dataset.cfgtab));
+  }
   document.getElementById("add-category").addEventListener("click", addCategory);
   document.getElementById("apply-sku").addEventListener("click", applySku);
   document.getElementById("apply-template").addEventListener("click", applyTemplate);

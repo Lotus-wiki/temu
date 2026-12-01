@@ -241,7 +241,15 @@
 
     <!-- 配置 -->
     <section id="tab-config" hidden>
-      <div class="card">
+      <nav class="subnav">
+        <button type="button" data-cfgtab="platform" class="active">平台</button>
+        <button type="button" data-cfgtab="title">标题</button>
+        <button type="button" data-cfgtab="ai">AI 服务商</button>
+        <button type="button" data-cfgtab="pools">槽位词库</button>
+      </nav>
+
+      <!-- 标题规则 -->
+      <div class="card cfgtab" id="cfgtab-title" hidden>
         <h2>标题</h2>
         <div class="row">
           <label>前缀
@@ -254,6 +262,20 @@
         <label class="block">违禁词(每行一个,留空表示不限制)
           <textarea id="cfg-blocked" rows="4"></textarea>
         </label>
+
+      </div>
+
+      <!-- 平台:登录 / 品类 / SKU / 模板 -->
+      <div class="card cfgtab" id="cfgtab-platform">
+        <h2>平台登录(cn 站)</h2>
+        <p class="hint">token 与 CLI `temu-pod login` 同一存储;access token 到期前会自动续期,续期失败(refresh 也过期)时来这里重新登录。</p>
+        <p class="hint">当前状态:<span id="login-status">读取中…</span></p>
+        <label class="block">taojin_auth(DevTools → localStorage.getItem("taojin_auth") 的整段输出)
+          <textarea id="login-json" rows="3" placeholder='{"accessToken":"...","refreshToken":"..."}'></textarea>
+        </label>
+        <p class="row">
+          <button id="login-save" type="button" class="primary">登录</button>
+        </p>
 
         <h2>品类映射</h2>
         <table class="table">
@@ -275,17 +297,10 @@
         <p class="hint" id="sku-title">点品类行里的「选 SKU」拉取平台现有 SKU;全不勾 = 发全部,勾几个 = 只发这几个。</p>
         <ul id="sku-list" class="skus"></ul>
         <button id="apply-sku" type="button">应用到该品类</button>
+      </div>
 
-        <h2>平台登录(cn 站)</h2>
-        <p class="hint">token 与 CLI `temu-pod login` 同一存储;access token 到期前会自动续期,续期失败(refresh 也过期)时来这里重新登录。</p>
-        <p class="hint">当前状态:<span id="login-status">读取中…</span></p>
-        <label class="block">taojin_auth(DevTools → localStorage.getItem("taojin_auth") 的整段输出)
-          <textarea id="login-json" rows="3" placeholder='{"accessToken":"...","refreshToken":"..."}'></textarea>
-        </label>
-        <p class="row">
-          <button id="login-save" type="button" class="primary">登录</button>
-        </p>
-
+      <!-- AI 服务商 -->
+      <div class="card cfgtab" id="cfgtab-ai" hidden>
         <h2>AI 生成服务商</h2>
         <p class="hint">key 只存在本机 settings.db,页面回显的是脱敏值;不改动就保持原样保存。同一家服务商的不同模型各加一条(如 agnes-21 / agnes-25)。</p>
         <table class="table">
@@ -305,6 +320,10 @@
           <button id="save-providers" type="button" class="primary">保存服务商</button>
         </p>
 
+      </div>
+
+      <!-- 槽位词库 -->
+      <div class="card cfgtab" id="cfgtab-pools" hidden>
         <h2>槽位词库</h2>
         <p class="hint">生成页「风格点选」和流水线槽位用的三组词;英文进 prompt,中文做展示。改完点「保存词库」。</p>
         <div class="row">
@@ -323,6 +342,9 @@
           <tbody id="pool-terms"></tbody>
         </table>
 
+      </div>
+
+      <div class="card cfgtab" id="cfgtab-platform2" hidden>
         <h2>套图模板</h2>
         <p class="hint" id="template-title">点品类行里的「选模板」从平台模板里挑;不勾 = 沿用系统默认模板,系统一个都没有时(例如地垫)必须勾。</p>
         <ul id="template-list" class="skus"></ul>

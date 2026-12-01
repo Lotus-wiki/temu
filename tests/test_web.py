@@ -2500,3 +2500,15 @@ def test_frontend_has_archetype_controls():
     assert "loadArchetypes" in source and "saveArchetypes" in source
     assert 'id="pl-archetypes"' in html
     assert 'id="pl-archetypes-save"' in html
+
+
+def test_config_page_has_subtabs():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "showCfgTab" in source
+    assert "CFG_TABS" in source
+    assert 'class="subnav"' in html
+    for tab in ("platform", "title", "ai", "pools"):
+        assert f'data-cfgtab="{tab}"' in html
+    # 每个子页签容器都存在且不重复
+    assert html.count('id="login-save"') == 1

@@ -894,3 +894,35 @@ label.check {
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
+
+/* ---- 配置页子页签 ---- */
+
+.subnav {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  margin: 0 0 12px;
+  border-radius: 999px;
+  background: var(--panel-muted);
+  border: 1px solid var(--line);
+  width: fit-content;
+}
+
+.subnav button {
+  border: 0;
+  background: none;
+  padding: 5px 16px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--muted);
+  border-radius: 999px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.subnav button:hover { color: var(--fg); }
+.subnav button.active {
+  color: var(--accent);
+  background: var(--panel);
+  font-weight: 600;
+  box-shadow: var(--shadow-s);
+}
