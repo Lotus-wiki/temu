@@ -105,7 +105,11 @@ function setStatus(message, kind = "") {
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (text !== undefined && text !== null) {
+    // input/textarea 的显示值来自 value;textContent 填进去不显示
+    if (tag === "input" || tag === "textarea") node.value = String(text);
+    else node.textContent = String(text);
+  }
   return node;
 }
 

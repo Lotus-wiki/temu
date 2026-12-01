@@ -2512,3 +2512,11 @@ def test_config_page_has_subtabs():
         assert f'data-cfgtab="{tab}"' in html
     # 每个子页签容器都存在且不重复
     assert html.count('id="login-save"') == 1
+
+
+def test_el_helper_sets_input_value():
+    """el() 给 input 赋值必须走 value:textContent 在 input 上不显示,
+    会导致配置表看起来「默认值都为空」但数据其实在。"""
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert 'tag === "input" || tag === "textarea"' in source
+    assert "node.value = String(text)" in source
