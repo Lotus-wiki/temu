@@ -479,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("reset") is True:
             # 恢复内置默认:清空自定义,active_pools 自然回退
             config = replace(
-                current, gen_styles=(), gen_compositions=(), gen_colors=()
+                current, gen_styles=(), gen_compositions=(), gen_colors=(), gen_fonts=()
             )
             self.context.settings.save(config)
             pools = gen_pipeline.active_pools(config)
@@ -503,7 +503,12 @@ class Handler(BaseHTTPRequestHandler):
             return terms
 
         updates: dict = {}
-        for kind, field in (("styles", "gen_styles"), ("compositions", "gen_compositions"), ("colors", "gen_colors")):
+        for kind, field in (
+            ("styles", "gen_styles"),
+            ("compositions", "gen_compositions"),
+            ("colors", "gen_colors"),
+            ("fonts", "gen_fonts"),
+        ):
             terms = parse(kind)
             if terms is not None:
                 updates[field] = terms
@@ -649,6 +654,10 @@ class Handler(BaseHTTPRequestHandler):
         style = str(body.get("style") or "random")
         if style != "random" and style not in style_names:
             raise _ApiError(HTTPStatus.BAD_REQUEST, f"风格必须是 random 或 {'、'.join(style_names)}")
+        font = str(body.get("font") or "")
+        font_names = [en for en, _ in pools["fonts"]]
+        if font and font not in font_names:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, f"字体必须是 {'、'.join(font_names)} 之一")
         vary = style != "random" or bool(body.get("vary"))
         full_bleed = bool(body.get("fullBleed"))
 
@@ -667,15 +676,19 @@ class Handler(BaseHTTPRequestHandler):
 
         def final_prompt() -> str:
             if style != "random":
-                return image_gen.vary_prompt(base_prompt, full_bleed, style=style, pools=pools)
-            if vary:
-                return image_gen.vary_prompt(base_prompt, full_bleed, pools=pools)
-            parts = [base_prompt]
-            if full_bleed:
-                parts.append(image_gen.FULL_BLEED_MODIFIER)
-            parts.append(image_gen.FLAT_2D_MODIFIER)
-            parts.append(image_gen.NO_WHITE_BG_MODIFIER)
-            return ", ".join(parts)
+                prompt = image_gen.vary_prompt(base_prompt, full_bleed, style=style, pools=pools)
+            elif vary:
+                prompt = image_gen.vary_prompt(base_prompt, full_bleed, pools=pools)
+            else:
+                parts = [base_prompt]
+                if full_bleed:
+                    parts.append(image_gen.FULL_BLEED_MODIFIER)
+                parts.append(image_gen.FLAT_2D_MODIFIER)
+                parts.append(image_gen.NO_WHITE_BG_MODIFIER)
+                prompt = ", ".join(parts)
+            if font:
+                prompt = f"{prompt}, text rendered in {font}"
+            return prompt
 
         if count == 1:
             # 单张保持原语义:失败 502 / 质检不过 400,页面能直接拿到错误
@@ -1044,9 +1057,31 @@ class Handler(BaseHTTPRequestHandler):
             _ensure_examples(self.context, self._pick_gen_provider(), missing)
         self._send_json({"examples": items, "allReady": not missing})
 
+    def _get_font_examples(self, params: dict, query: dict) -> None:
+        examples_dir = _examples_root(self.context)
+        pools = gen_pipeline.active_pools(self.context.settings.load())
+        items = []
+        missing = []
+        for font, cn in pools["fonts"]:
+            name = gen_pipeline.font_example_name(font)
+            ready = (examples_dir / name).is_file()
+            if not ready:
+                missing.append(font)
+            items.append(
+                {
+                    "font": font,
+                    "label": cn,
+                    "url": f"/api/pipeline/style-examples/{name}",
+                    "ready": ready,
+                }
+            )
+        if missing:
+            _ensure_font_examples(self.context, self._pick_gen_provider(), missing)
+        self._send_json({"examples": items, "allReady": not missing})
+
     def _get_style_example(self, params: dict, query: dict) -> None:
         name = params.get("name") or ""
-        if not re.fullmatch(r"\d+-[0-9a-z-]+\.png", name):
+        if not re.fullmatch(r"(\d+-|x-|font-)[0-9a-z-]+\.png", name):
             raise _ApiError(HTTPStatus.BAD_REQUEST, "示例图文件名不合法")
         path = _examples_root(self.context) / name
         if not path.is_file():
@@ -1320,6 +1355,31 @@ def _examples_root(context: ServerContext) -> Path:
     return root
 
 
+def _ensure_font_examples(context: ServerContext, provider: ImageProvider, missing: list[str]) -> None:
+    """字体示例图懒生成(与画风示例同机制)。"""
+    global _EXAMPLES_BUSY
+    if _EXAMPLES_BUSY:
+        return
+    _EXAMPLES_BUSY = True
+    out_dir = _examples_root(context)
+
+    def work() -> None:
+        global _EXAMPLES_BUSY
+        try:
+            generator = image_gen.make_generator(provider)
+            for font in missing:
+                path = out_dir / gen_pipeline.font_example_name(font)
+                if path.is_file():
+                    continue
+                result = generator.generate(gen_pipeline.font_example_prompt(font))
+                if result.ok and not image_gen.check_image(result.png_bytes, generator.expected_size):
+                    path.write_bytes(result.png_bytes)
+        finally:
+            _EXAMPLES_BUSY = False
+
+    threading.Thread(target=work, daemon=True).start()
+
+
 def _ensure_examples(context: ServerContext, provider: ImageProvider, missing: list[str]) -> None:
     """缺示例图时后台逐张补(真实图像接口),生成完文件就在;重复调用自动跳过。"""
     global _EXAMPLES_BUSY
@@ -1539,6 +1599,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/stop$"), "_post_pipeline_stop"),
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/slots$"), "_post_pipeline_slots"),
     ("GET", re.compile(r"^/api/pipeline/style-examples$"), "_get_style_examples"),
+    ("GET", re.compile(r"^/api/pipeline/font-examples$"), "_get_font_examples"),
     ("GET", re.compile(r"^/api/pipeline/style-examples/(?P<name>[\w.-]+\.png)$"), "_get_style_example"),
     ("DELETE", re.compile(r"^/api/gen-files/(?P<date>\d{8})/(?P<name>[^/]+)$"), "_delete_gen_file"),
     ("DELETE", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_delete_ref_image"),

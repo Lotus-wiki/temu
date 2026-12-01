@@ -133,6 +133,8 @@ class AppConfig:
     gen_styles: tuple[SlotTerm, ...] = ()
     gen_compositions: tuple[SlotTerm, ...] = ()
     gen_colors: tuple[SlotTerm, ...] = ()
+    # 字体风格库(文字款用);空元组 = 内置默认 9 种
+    gen_fonts: tuple[SlotTerm, ...] = ()
 
     def provider_for(self, name: str) -> ImageProvider | None:
         for provider in self.image_providers:
@@ -197,6 +199,7 @@ class AppConfig:
             "genStyles": [{"en": t.en, "cn": t.cn} for t in self.gen_styles],
             "genCompositions": [{"en": t.en, "cn": t.cn} for t in self.gen_compositions],
             "genColors": [{"en": t.en, "cn": t.cn} for t in self.gen_colors],
+            "genFonts": [{"en": t.en, "cn": t.cn} for t in self.gen_fonts],
             "genBuckets": [
                 {
                     "code": b.code,
@@ -259,6 +262,7 @@ class AppConfig:
             gen_styles=cls._slot_terms_from(data.get("genStyles")),
             gen_compositions=cls._slot_terms_from(data.get("genCompositions")),
             gen_colors=cls._slot_terms_from(data.get("genColors")),
+            gen_fonts=cls._slot_terms_from(data.get("genFonts")),
         )
 
     @staticmethod
@@ -444,6 +448,7 @@ def validate_config(config: AppConfig) -> list[str]:
         ("画风", config.gen_styles),
         ("构图", config.gen_compositions),
         ("色彩", config.gen_colors),
+        ("字体", config.gen_fonts),
     ):
         if not terms:
             continue  # 空 = 用内置默认

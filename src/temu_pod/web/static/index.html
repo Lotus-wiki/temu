@@ -107,6 +107,8 @@
 
         <p class="hint">风格(单选;选具体画风则构图/色调随机岔开,选「随机变体」则三者全随机):</p>
         <p id="gen-style-chips" class="chip-row"></p>
+        <p class="hint">字体(文字款用,单选;点卡片看预览,再点取消):</p>
+        <ul id="gen-font-cards" class="card-grid"></ul>
 
         <div class="row">
           <label>参考图(图生图模式下选用)
@@ -299,6 +301,7 @@
           <label class="check"><input type="radio" name="pool-kind" value="styles" checked> 画风</label>
           <label class="check"><input type="radio" name="pool-kind" value="compositions"> 构图</label>
           <label class="check"><input type="radio" name="pool-kind" value="colors"> 色彩</label>
+          <label class="check"><input type="radio" name="pool-kind" value="fonts"> 字体</label>
           <button id="pool-add" type="button">添加词条</button>
           <button id="pool-save" type="button" class="primary">保存词库</button>
           <button id="pool-reset" type="button">恢复默认</button>

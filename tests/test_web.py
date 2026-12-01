@@ -2367,3 +2367,76 @@ def test_frontend_subjects_accept_story_only():
     source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "s.prompt || s.story" in source
     assert "subject.prompt || subject.story" in source
+
+
+# ---- 字体风格库 ----
+
+
+def test_fonts_pool_and_generate(web, monkeypatch):
+    pools = httpx.get(f"{web.base}/api/gen-slot-pools").json()
+    assert len(pools["fonts"]) == 9
+    assert pools["fonts"][0]["cn"] == "粗圆体"
+
+    # 自定义字体保存
+    saved = httpx.put(
+        f"{web.base}/api/gen-slot-pools",
+        json={"fonts": [{"en": "pixel art lettering", "cn": "像素字"}]},
+    ).json()
+    assert saved["fonts"] == [{"en": "pixel art lettering", "cn": "像素字"}]
+
+    # 生成带字体参数
+    _save_provider(web.settings)
+    seen: dict = {}
+
+    def spy(url, headers, json, timeout):
+        seen["prompt"] = json["prompt"]
+        return _b64_response(_solid_png())
+
+    monkeypatch.setattr(image_gen.httpx, "post", spy)
+    client = httpx.Client()
+    record = client.post(
+        f"{web.base}/api/generate",
+        json={"provider": "agnes-25", "prompt": 'the words "Hi"', "font": "pixel art lettering"},
+    ).json()
+    assert record["status"] == "ok"
+    assert "text rendered in pixel art lettering" in seen["prompt"]
+
+    # 不在词库里的字体 → 400
+    assert (
+        client.post(
+            f"{web.base}/api/generate",
+            json={"provider": "agnes-25", "prompt": "x", "font": "comic sans"},
+        ).status_code
+        == 400
+    )
+
+    # 恢复默认(连字体一起清)
+    reset = httpx.put(f"{web.base}/api/gen-slot-pools", json={"reset": True}).json()
+    assert len(reset["fonts"]) == 9
+
+
+def test_font_examples_endpoint(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    _stub_generate(monkeypatch, _solid_png())
+    client = httpx.Client()
+    body = client.get(f"{web.base}/api/pipeline/font-examples").json()
+    assert len(body["examples"]) == 9
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        body = client.get(f"{web.base}/api/pipeline/font-examples").json()
+        if body["allReady"]:
+            break
+        time.sleep(0.1)
+    assert body["allReady"]
+    served = client.get(f"{web.base}{body['examples'][0]['url']}")
+    assert served.status_code == 200
+
+
+def test_frontend_has_font_cards():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "renderFontCards" in source
+    assert "loadFontExamples" in source
+    assert "genFont" in source
+    assert 'id="gen-font-cards"' in html
+    assert 'value="fonts"' in html

@@ -33,6 +33,8 @@ const state = {
   genStyle: "random",
   slotPools: null,
   slotPoolsLoaded: false,
+  genFont: "",           // 选中的字体 EN;"" = 不用字体
+  fontExamples: null,    // {font: url}
   buckets: null,
   bucketsLoaded: false,
   pipeline: { run: null, pollTimer: null, subjectsByTheme: {}, examples: null, showGallery: false },
@@ -637,6 +639,60 @@ function renderGenStyleChips() {
   );
 }
 
+// ---- AI 生成:字体点选(带预览) ----
+
+async function loadFontExamples() {
+  try {
+    const body = await api("/api/pipeline/font-examples");
+    state.fontExamples = {};
+    for (const item of body.examples) {
+      if (item.ready) state.fontExamples[item.font] = item.url;
+    }
+    if (!body.allReady) setTimeout(loadFontExamples, 4000);
+    renderFontCards();
+  } catch (err) {
+    setStatus(`字体预览加载失败:${err.message}`, "error");
+  }
+}
+
+function renderFontCards() {
+  const box = document.getElementById("gen-font-cards");
+  if (!box) return;
+  const fonts = poolOptions("fonts");
+  if (!fonts.length) {
+    box.replaceChildren();
+    return;
+  }
+  if (!state.fontExamples) loadFontExamples();
+  box.replaceChildren(
+    ...fonts.map((term) => {
+      const selected = state.genFont === term.en;
+      const card = el("li", selected ? "slot-card selected" : "slot-card");
+      const url = state.fontExamples && state.fontExamples[term.en];
+      if (url) {
+        const img = document.createElement("img");
+        img.className = "slot-example";
+        img.src = url;
+        img.alt = term.cn || term.en;
+        img.loading = "lazy";
+        img.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openLightbox(url, term.cn || term.en);
+        });
+        card.append(img);
+      } else {
+        card.append(el("p", "hint", "预览生成中…"));
+      }
+      card.append(el("p", "card-title", term.cn || term.en));
+      card.addEventListener("click", () => {
+        state.genFont = selected ? "" : term.en;
+        renderFontCards();
+      });
+      return card;
+    })
+  );
+}
+
 // ---- AI 生成:常用提示词 ----
 
 async function loadGenPrompts() {
@@ -899,6 +955,7 @@ async function doGenerate() {
         tier: document.getElementById("gen-tier").value,
         ratio: document.getElementById("gen-ratio").value,
         style: state.genStyle,
+        font: state.genFont || undefined,
         fullBleed: document.getElementById("gen-fullbleed").checked,
         ...(mode === "img" && state.refSelected ? { refImage: state.refSelected } : {}),
       }),
@@ -969,6 +1026,7 @@ async function loadSlotPools() {
   renderGenStyleChips();
   renderPoolTerms();
   fillSlotCustomSelects();
+  renderFontCards();
 }
 
 function poolKind() {
@@ -1018,7 +1076,7 @@ function addPoolTerm() {
 
 async function saveSlotPools() {
   const payload = {};
-  for (const kind of ["styles", "compositions", "colors"]) {
+  for (const kind of ["styles", "compositions", "colors", "fonts"]) {
     payload[kind] = (state.slotPools[kind] || []).filter((t) => t.en && t.en.trim());
   }
   try {

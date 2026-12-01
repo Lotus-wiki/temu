@@ -73,12 +73,27 @@ COLOR_LABELS = {
 }
 
 
+# 默认字体库(文字款):英文进 prompt,中文做标签。地垫文字款的主流字体方向。
+DEFAULT_FONTS: list[tuple[str, str]] = [
+    ("bold rounded sans-serif lettering", "粗圆体"),
+    ("bold vintage serif lettering", "复古衬线"),
+    ("cozy hand-lettered script", "温暖手写体"),
+    ("bold retro sign-painter lettering", "复古招牌字"),
+    ("chalkboard hand-drawn lettering", "黑板粉笔字"),
+    ("bold varsity collegiate lettering", "校队运动字"),
+    ("elegant thin script lettering", "优雅细花体"),
+    ("bold western slab serif lettering", "西部粗衬线"),
+    ("playful chunky marker lettering", "粗马克笔"),
+]
+
+
 def default_pools() -> dict[str, list[tuple[str, str]]]:
-    """内置默认词库(词库 2.0),带中文标签。"""
+    """内置默认词库(词库 2.0 + 字体库),带中文标签。"""
     return {
         "styles": [(en, STYLE_LABELS[en]) for en in image_gen.STYLE_MODIFIERS],
         "compositions": [(en, COMPOSITION_LABELS[en]) for en in image_gen.COMPOSITION_MODIFIERS],
         "colors": [(en, COLOR_LABELS[en]) for en in image_gen.COLOR_MODIFIERS],
+        "fonts": list(DEFAULT_FONTS),
     }
 
 
@@ -89,6 +104,7 @@ def active_pools(config) -> dict[str, list[tuple[str, str]]]:
         ("styles", config.gen_styles),
         ("compositions", config.gen_compositions),
         ("colors", config.gen_colors),
+        ("fonts", config.gen_fonts),
     ):
         if terms:
             pools[key] = [(t.en, t.cn or t.en) for t in terms]
@@ -595,6 +611,18 @@ def style_example_name(style: str) -> str:
         index = image_gen.STYLE_MODIFIERS.index(style)
         return f"{index}-{image_gen.slugify(style, 'style')}.png"
     return f"x-{image_gen.slugify(style, 'style')}.png"
+
+
+def font_example_name(font: str) -> str:
+    return f"font-{image_gen.slugify(font, 'font')[:40]}.png"
+
+
+def font_example_prompt(font: str) -> str:
+    return (
+        f'the word "WELCOME" in {font}, centered, high contrast, '
+        f"{image_gen.FLAT_2D_MODIFIER}, background on a soft colored surface, "
+        "strictly no pure white background"
+    )
 
 
 def style_example_prompt(style: str) -> str:
