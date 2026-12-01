@@ -2440,3 +2440,63 @@ def test_frontend_has_font_cards():
     assert "genFont" in source
     assert 'id="gen-font-cards"' in html
     assert 'value="fonts"' in html
+
+
+# ---- 原型配比与按原型展开 ----
+
+
+def test_archetypes_roundtrip(web):
+    archetypes = httpx.get(f"{web.base}/api/gen-archetypes").json()["archetypes"]
+    assert len(archetypes) == 4
+    assert archetypes[0]["code"] == "text"
+
+    archetypes[0]["weight"] = 50
+    archetypes[1]["variants"] = 6
+    saved = httpx.put(f"{web.base}/api/gen-archetypes", json={"archetypes": archetypes}).json()["archetypes"]
+    assert saved[0]["weight"] == 50 and saved[1]["variants"] == 6
+
+
+def test_subjects_expand_endpoint(web, monkeypatch):
+    _pipeline_provider(web.settings)
+    payloads = {
+        "标语": '[{"phrase": "Nice Butt", "name": "标语", "promptCn": "标语"}]',
+        "符号款": '[{"name": "姜饼人", "prompt": "a gingerbread man", "promptCn": "姜饼人"}]',
+        "满铺纹样": '[{"name": "纹样", "motifs": ["pine"], "promptCn": "纹样"}]',
+        "边框款": '[{"name": "边框", "prompt": "holly", "promptCn": "边框"}]',
+    }
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        content = messages[0]["content"]
+        if "差异化主题" in content or "内容翼" in content:
+            return image_gen.ChatResult(True, '[{"name": "圣诞", "prompt": "christmas", "promptCn": "圣诞"}]')
+        for marker, payload in payloads.items():
+            if marker in content:
+                return image_gen.ChatResult(True, payload)
+        return image_gen.ChatResult(True, "[]")
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    client = httpx.Client()
+    run = client.post(f"{web.base}/api/pipeline/runs", json={"seed": "圣诞"}).json()
+    run = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/themes",
+        json={"themes": run["proposedThemes"][:1]},
+    ).json()
+    result = client.post(
+        f"{web.base}/api/pipeline/runs/{run['runId']}/subjects/expand",
+        json={"themeId": run["themes"][0]["id"]},
+    ).json()
+    assert len(result["groups"]) == 4
+    by_code = {g["archetype"]: g for g in result["groups"]}
+    assert by_code["text"]["subjects"][0]["phrase"] == "Nice Butt"
+    assert by_code["symbol"]["subjects"][0]["variants"] == 4  # 带变体数快照
+    assert by_code["allover"]["subjects"][0]["motifs"] == ["pine"]
+
+
+def test_frontend_has_archetype_controls():
+    source = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    assert "/api/gen-archetypes" in source
+    assert "subjects/expand" in source
+    assert "loadArchetypes" in source and "saveArchetypes" in source
+    assert 'id="pl-archetypes"' in html
+    assert 'id="pl-archetypes-save"' in html

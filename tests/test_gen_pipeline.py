@@ -570,3 +570,81 @@ def test_brainstorm_bucket_themes_scopes_prompt(monkeypatch):
 def test_subject_prompt_scopes_props():
     assert "{scope}" in gen_pipeline._SUBJECT_PROMPT
     assert "内容范围" in gen_pipeline._SUBJECT_PROMPT
+
+
+# ---- 产物原型 ----
+
+
+def test_expand_subjects_per_archetype(monkeypatch):
+    payloads = {
+        "text": '[{"phrase": "Nice Butt", "name": "趣味标语", "promptCn": "趣味标语"}]',
+        "symbol": '[{"name": "姜饼人", "prompt": "a gingerbread man", "promptCn": "姜饼人"}]',
+        "allover": '[{"name": "圣诞纹样", "motifs": ["pine", "star", "bell"], "promptCn": "圣诞纹样"}]',
+        "border": '[{"name": "冬青花环", "prompt": "holly wreath", "promptCn": "冬青花环"}]',
+    }
+
+    def fake_chat(provider, messages, images=None, timeout=60.0):
+        content = messages[0]["content"]
+        for code, payload in payloads.items():
+            marker = {"text": "标语", "symbol": "符号款", "allover": "满铺纹样", "border": "边框款"}[code]
+            if marker in content:
+                return image_gen.ChatResult(True, payload)
+        return image_gen.ChatResult(True, "[]")
+
+    monkeypatch.setattr(image_gen, "chat_completion", fake_chat)
+    theme = {"name": "圣诞", "prompt": "christmas"}
+    for code, expect_key in (("text", "phrase"), ("symbol", "prompt"), ("allover", "motifs"), ("border", "prompt")):
+        outcome = gen_pipeline.expand_subjects(
+            _provider(), theme, {"code": code, "name": code}, 2, ()
+        )
+        assert len(outcome["subjects"]) == 1, code
+        assert expect_key in outcome["subjects"][0]
+        assert outcome["subjects"][0]["archetype"] == code
+
+
+def test_variant_prompt_branches():
+    text_p = gen_pipeline.variant_prompt({"archetype": "text", "phrase": "Nice Butt"}, 1)
+    assert '"Nice Butt"' in text_p and "text fills 60%" in text_p
+    sym_p = gen_pipeline.variant_prompt(
+        {"archetype": "symbol", "prompt": "a gnome", "crafts": ["c1", "c2"]}, 2
+    )
+    assert "single bold icon" in sym_p and "c2" in sym_p  # 工艺轮转
+    al_p = gen_pipeline.variant_prompt({"archetype": "allover", "motifs": ["pine", "star"]}, 1)
+    assert "seamless repeating pattern of pine, star" in al_p
+    bo_p = gen_pipeline.variant_prompt({"archetype": "border", "prompt": "holly"}, 1)
+    assert "border frame" in bo_p and "empty solid-color center" in bo_p
+    # 全部带双约束
+    for p in (text_p, sym_p, al_p, bo_p):
+        assert image_gen.FLAT_2D_MODIFIER in p and image_gen.NO_WHITE_BG_MODIFIER in p
+
+
+def test_run_mass_archetype_variants(tmp_path):
+    run = _run_with_subjects(tmp_path)
+    run["subjects"][0].update(
+        archetype="symbol", variants=3, crafts=["c1", "c2", "c3"], prompt="a gnome"
+    )
+    prompts = []
+
+    def gen(prompt, ref_b64=None):
+        prompts.append(prompt)
+        return _ok_result()
+
+    gen_pipeline.run_mass(tmp_path, _provider(), run, save=lambda r: None, interval_s=0, generate=gen)
+    assert len(prompts) == 3  # 变体数 = 3 而不是 6
+    assert run["massSummary"] == {"ok": 3, "total": 3}
+    assert all("single bold icon" in p for p in prompts)
+    assert "c1" in prompts[0] and "c2" in prompts[1] and "c3" in prompts[2]
+
+
+def test_confirm_subjects_accepts_all_archetype_payloads():
+    run = _run_with_subjects(__import__("pathlib").Path(__import__("tempfile").mkdtemp()))
+    gen_pipeline.confirm_subjects(
+        run,
+        [
+            {"name": "标语", "phrase": "Nice Butt", "archetype": "text", "variants": 3, "themeId": 1},
+            {"name": "纹样", "motifs": ["pine"], "archetype": "allover", "variants": 4, "themeId": 1},
+            {"name": "图标", "prompt": "a gnome", "archetype": "symbol", "variants": 4, "themeId": 1},
+            {"name": "空壳", "archetype": "symbol", "themeId": 1},  # 无载荷,丢弃
+        ],
+    )
+    assert [s["name"] for s in run["subjects"]] == ["标语", "纹样", "图标"]

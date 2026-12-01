@@ -81,6 +81,60 @@ class GenTheme:
 
 
 @dataclass(frozen=True)
+class ArchetypeConfig:
+    """产物原型:地垫印花的四种形态,决定 prompt 骨架与变体数。
+
+    crafts 是该原型可用的工艺(image_gen 词库 EN 子集,印刷友好优先);
+    文字款用字体库不用工艺库。
+    """
+
+    code: str
+    name: str
+    weight: int = 25
+    variants: int = 4
+    enabled: bool = True
+    crafts: tuple[str, ...] = ()
+
+
+DEFAULT_ARCHETYPES: tuple[ArchetypeConfig, ...] = (
+    ArchetypeConfig(
+        "text", "文字款", 30, 3,
+        crafts=(
+            "clean geometric flat vector, crisp edges, subtle paper grain",
+            "vintage screen print, halftone dot shading, limited 3-color registration, retro poster texture",
+            "bold black linocut, carved wood grain texture, hand-printed ink with slight imperfections",
+        ),
+    ),
+    ArchetypeConfig(
+        "symbol", "符号款", 30, 4,
+        crafts=(
+            "clean geometric flat vector, crisp edges, subtle paper grain",
+            "bold black linocut, carved wood grain texture, hand-printed ink with slight imperfections",
+            "vintage screen print, halftone dot shading, limited 3-color registration, retro poster texture",
+            "risograph print, grainy ink texture, overprinted color layers, slight misregistration",
+        ),
+    ),
+    ArchetypeConfig(
+        "allover", "满铺款", 25, 4,
+        crafts=(
+            "clean geometric flat vector, crisp edges, subtle paper grain",
+            "hand-drawn doodle, wobbly ink outlines, visible pen strokes, sketchbook feel",
+            "vintage screen print, halftone dot shading, limited 3-color registration, retro poster texture",
+            "risograph print, grainy ink texture, overprinted color layers, slight misregistration",
+        ),
+    ),
+    ArchetypeConfig(
+        "border", "边框款", 15, 3,
+        crafts=(
+            "clean geometric flat vector, crisp edges, subtle paper grain",
+            "soft storybook gouache, gentle matte colors, rounded cozy shapes, picture-book charm",
+            "bold black linocut, carved wood grain texture, hand-printed ink with slight imperfections",
+        ),
+    ),
+)
+
+
+@dataclass(frozen=True)
 class SlotTerm:
     """槽位词库条目:英文进 prompt,中文做展示标签。"""
 
@@ -135,6 +189,8 @@ class AppConfig:
     gen_colors: tuple[SlotTerm, ...] = ()
     # 字体风格库(文字款用);空元组 = 内置默认 9 种
     gen_fonts: tuple[SlotTerm, ...] = ()
+    # 产物原型配比;空元组 = 内置默认 4 原型
+    gen_archetypes: tuple[ArchetypeConfig, ...] = ()
 
     def provider_for(self, name: str) -> ImageProvider | None:
         for provider in self.image_providers:
@@ -200,6 +256,17 @@ class AppConfig:
             "genCompositions": [{"en": t.en, "cn": t.cn} for t in self.gen_compositions],
             "genColors": [{"en": t.en, "cn": t.cn} for t in self.gen_colors],
             "genFonts": [{"en": t.en, "cn": t.cn} for t in self.gen_fonts],
+            "genArchetypes": [
+                {
+                    "code": a.code,
+                    "name": a.name,
+                    "weight": a.weight,
+                    "variants": a.variants,
+                    "enabled": a.enabled,
+                    "crafts": list(a.crafts),
+                }
+                for a in self.gen_archetypes
+            ],
             "genBuckets": [
                 {
                     "code": b.code,
@@ -263,6 +330,7 @@ class AppConfig:
             gen_compositions=cls._slot_terms_from(data.get("genCompositions")),
             gen_colors=cls._slot_terms_from(data.get("genColors")),
             gen_fonts=cls._slot_terms_from(data.get("genFonts")),
+            gen_archetypes=cls._archetypes_from(data.get("genArchetypes")),
         )
 
     @staticmethod
@@ -295,6 +363,35 @@ class AppConfig:
             if isinstance(item, str) and item.strip():
                 prompts.append(item.strip())
         return tuple(prompts)
+
+    @staticmethod
+    def _archetypes_from(data: object) -> tuple[ArchetypeConfig, ...]:
+        if not isinstance(data, list):
+            return ()
+        out: list[ArchetypeConfig] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            code = str(item.get("code") or "").strip()
+            name = str(item.get("name") or "").strip()
+            if not code or not name:
+                continue
+            weight = _as_int(item.get("weight"))
+            variants = _as_int(item.get("variants"))
+            crafts = item.get("crafts")
+            out.append(
+                ArchetypeConfig(
+                    code=code,
+                    name=name,
+                    weight=weight if weight is not None and weight >= 0 else 25,
+                    variants=variants if variants is not None and 1 <= variants <= 8 else 4,
+                    enabled=item.get("enabled") is not False,
+                    crafts=tuple(str(c) for c in crafts if str(c).strip())
+                    if isinstance(crafts, list)
+                    else (),
+                )
+            )
+        return tuple(out)
 
     @staticmethod
     def _slot_terms_from(data: object) -> tuple[SlotTerm, ...]:
@@ -461,6 +558,18 @@ def validate_config(config: AppConfig) -> list[str]:
             seen_en.add(term.en)
         if len(terms) > 30:
             problems.append(f"槽位词库{kind}最多 30 条")
+
+    seen_archetype_codes: set[str] = set()
+    for archetype in config.gen_archetypes:
+        if not archetype.code.strip():
+            problems.append("原型缺少代号")
+        if archetype.code in seen_archetype_codes:
+            problems.append(f"原型代号重复:{archetype.code}")
+        seen_archetype_codes.add(archetype.code)
+        if not (0 <= archetype.weight <= 100):
+            problems.append(f"原型 {archetype.name} 的权重 {archetype.weight} 超出 0-100")
+        if not (1 <= archetype.variants <= 8):
+            problems.append(f"原型 {archetype.name} 的变体数 {archetype.variants} 超出 1-8")
 
     seen_bucket_codes: set[str] = set()
     for bucket in config.gen_buckets:

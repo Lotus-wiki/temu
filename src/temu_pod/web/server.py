@@ -31,6 +31,7 @@ from temu_pod.gallery import ALLOWED_SUFFIXES
 from temu_pod.models import MockupImage, tokens_from_browser_json
 from temu_pod.pipeline import PublishUncertain, publish_and_wait, sync_job
 from temu_pod.settings import (
+    DEFAULT_ARCHETYPES,
     DEFAULT_BUCKETS,
     AppConfig,
     GenTheme,
@@ -462,6 +463,24 @@ class Handler(BaseHTTPRequestHandler):
         """列表给页面用,key 一律脱敏,绝不外泄原文。"""
         config = self.context.settings.load()
         self._send_json({"providers": [_provider_dict(p) for p in config.image_providers]})
+
+    def _get_archetypes(self, params: dict, query: dict) -> None:
+        config = self.context.settings.load()
+        archetypes = config.gen_archetypes or DEFAULT_ARCHETYPES
+        self._send_json({"archetypes": [a.__dict__ for a in archetypes]})
+
+    def _put_archetypes(self, params: dict, query: dict) -> None:
+        body = self._read_json()
+        raw = body.get("archetypes")
+        if not isinstance(raw, list) or not raw:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "archetypes 必须是非空数组")
+        archetypes = AppConfig._archetypes_from(raw)  # noqa: SLF001
+        config = replace(self.context.settings.load(), gen_archetypes=archetypes)
+        problems = validate_config(config)
+        if problems:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "；".join(problems))
+        self.context.settings.save(config)
+        self._send_json({"archetypes": [a.__dict__ for a in config.gen_archetypes]})
 
     def _get_slot_pools(self, params: dict, query: dict) -> None:
         config = self.context.settings.load()
@@ -946,6 +965,43 @@ class Handler(BaseHTTPRequestHandler):
         gen_pipeline.save_run(self._pipeline_root(), run)
         self._send_json(result)
 
+    def _post_pipeline_subjects_expand(self, params: dict, query: dict) -> None:
+        """按原型展开:对指定主题,用全部启用原型各展开一次,返回分组结果。"""
+        body = self._read_json()
+        theme_id = _positive_int(body.get("themeId"), "themeId")
+        run = self._load_pipeline_run(str(params.get("id") or ""))
+        theme = next((t for t in run["themes"] if t["id"] == theme_id), None)
+        if theme is None:
+            raise _ApiError(HTTPStatus.NOT_FOUND, f"找不到主题 {theme_id}")
+        config = self.context.settings.load()
+        archetypes = [a.__dict__ for a in (config.gen_archetypes or DEFAULT_ARCHETYPES)]
+        archetypes = [a for a in archetypes if a.get("enabled", True)]
+        if not archetypes:
+            raise _ApiError(HTTPStatus.BAD_REQUEST, "没有启用的原型")
+        provider = self._pick_gen_provider()
+        per = max(1, round(6 / len(archetypes)))  # 每主题约 6 个主体,按原型数均分
+        groups = []
+        for archetype in archetypes:
+            outcome = gen_pipeline.expand_subjects(
+                provider, theme, archetype, per, config.title.blocked_words
+            )
+            for subject in outcome["subjects"]:
+                subject["archetypeName"] = archetype["name"]
+                subject["variants"] = archetype["variants"]
+                subject["crafts"] = list(archetype.get("crafts") or [])
+            groups.append(
+                {
+                    "archetype": archetype["code"],
+                    "archetypeName": archetype["name"],
+                    "subjects": outcome["subjects"],
+                    "rejected": outcome["rejected"],
+                    "error": outcome.get("error"),
+                }
+            )
+        run.setdefault("proposedSubjects", {})[str(theme_id)] = groups
+        gen_pipeline.save_run(self._pipeline_root(), run)
+        self._send_json({"groups": groups})
+
     def _post_pipeline_subjects(self, params: dict, query: dict) -> None:
         body = self._read_json()
         raw = body.get("subjects")
@@ -1140,6 +1196,7 @@ class Handler(BaseHTTPRequestHandler):
             or "genStyles" not in raw
             or "genCompositions" not in raw
             or "genColors" not in raw
+            or "genArchetypes" not in raw
         ):
             # 旧前端/手写的保存不带这几段:保留库里现有的,别顺手把 key 和提示词抹掉
             existing = self.context.settings.load()
@@ -1156,6 +1213,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "genCompositions" not in raw
                 else config.gen_compositions,
                 gen_colors=existing.gen_colors if "genColors" not in raw else config.gen_colors,
+                gen_archetypes=existing.gen_archetypes
+                if "genArchetypes" not in raw
+                else config.gen_archetypes,
             )
         problems = validate_config(config)
         if problems:
@@ -1577,6 +1637,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/gen-prompts$"), "_get_gen_prompts"),
     ("GET", re.compile(r"^/api/gen-buckets$"), "_get_gen_buckets"),
     ("GET", re.compile(r"^/api/gen-slot-pools$"), "_get_slot_pools"),
+    ("GET", re.compile(r"^/api/gen-archetypes$"), "_get_archetypes"),
     ("GET", re.compile(r"^/api/ref-images$"), "_get_ref_images"),
     ("GET", re.compile(r"^/api/ref-images/(?P<name>[^/]+)$"), "_get_ref_image"),
     ("GET", re.compile(r"^/api/login$"), "_get_login"),
@@ -1587,6 +1648,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("PUT", re.compile(r"^/api/gen-prompts$"), "_put_gen_prompts"),
     ("PUT", re.compile(r"^/api/gen-buckets$"), "_put_gen_buckets"),
     ("PUT", re.compile(r"^/api/gen-slot-pools$"), "_put_slot_pools"),
+    ("PUT", re.compile(r"^/api/gen-archetypes$"), "_put_archetypes"),
     ("POST", re.compile(r"^/api/login$"), "_post_login"),
     ("POST", re.compile(r"^/api/ref-images$"), "_post_ref_image"),
     ("POST", re.compile(r"^/api/generate$"), "_post_generate"),
@@ -1594,6 +1656,7 @@ _ROUTES: list[tuple[str, re.Pattern, str]] = [
     ("GET", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)$"), "_get_pipeline_run"),
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/themes$"), "_post_pipeline_themes"),
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/subjects/brainstorm$"), "_post_pipeline_subjects_brainstorm"),
+    ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/subjects/expand$"), "_post_pipeline_subjects_expand"),
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/subjects$"), "_post_pipeline_subjects"),
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/mass$"), "_post_pipeline_mass"),
     ("POST", re.compile(r"^/api/pipeline/runs/(?P<id>[\w-]+)/stop$"), "_post_pipeline_stop"),

@@ -37,6 +37,8 @@ const state = {
   fontExamples: null,    // {font: url}
   buckets: null,
   bucketsLoaded: false,
+  archetypes: null,
+  archetypesLoaded: false,
   pipeline: { run: null, pollTimer: null, subjectsByTheme: {}, examples: null, showGallery: false },
   filesGroup: false,   // 图库按主题分组视图
   filesLoaded: false,
@@ -129,6 +131,7 @@ function showTab(name) {
   if (name === "pipeline" && !state.genPromptsLoaded) loadGenPrompts();
   if (name === "pipeline" && !state.refImagesLoaded) loadRefImages();
   if (name === "pipeline" && !state.bucketsLoaded) loadBuckets();
+  if (name === "pipeline" && !state.archetypesLoaded) loadArchetypes();
   if (name === "files" && !state.filesLoaded) loadFiles();
   if (name === "history") loadHistory();
 }
@@ -1269,6 +1272,86 @@ async function saveBuckets() {
   }
 }
 
+async function loadArchetypes() {
+  try {
+    const body = await api("/api/gen-archetypes");
+    state.archetypes = body.archetypes || [];
+  } catch (err) {
+    setStatus(`读取原型配置失败:${err.message}`, "error");
+    state.archetypes = [];
+  }
+  state.archetypesLoaded = true;
+  renderArchetypeTable();
+}
+
+function renderArchetypeTable() {
+  const tbody = document.getElementById("pl-archetypes");
+  if (!tbody) return;
+  tbody.replaceChildren(
+    ...(state.archetypes || []).map((archetype, index) => {
+      const tr = el("tr");
+      tr.dataset.index = String(index);
+
+      const enabledTd = el("td");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = archetype.enabled !== false;
+      checkbox.dataset.field = "enabled";
+      enabledTd.append(checkbox);
+
+      const nameTd = el("td", "", archetype.name);
+
+      const weightTd = el("td");
+      const weight = el("input", "");
+      weight.type = "number";
+      weight.min = "0";
+      weight.max = "100";
+      weight.value = String(archetype.weight ?? 25);
+      weight.dataset.field = "weight";
+      weightTd.append(weight);
+
+      const variantsTd = el("td");
+      const variants = el("input", "");
+      variants.type = "number";
+      variants.min = "1";
+      variants.max = "8";
+      variants.value = String(archetype.variants ?? 4);
+      variants.dataset.field = "variants";
+      variantsTd.append(variants);
+
+      tr.append(enabledTd, nameTd, weightTd, variantsTd, el("td"));
+      return tr;
+    })
+  );
+}
+
+async function saveArchetypes() {
+  const archetypes = [];
+  for (const row of document.querySelectorAll("#pl-archetypes tr")) {
+    const archetype = { enabled: row.querySelector('[data-field="enabled"]').checked };
+    for (const input of row.querySelectorAll("input[data-field]")) {
+      if (input.dataset.field === "enabled") continue;
+      archetype[input.dataset.field] = Number(input.value) || 0;
+    }
+    archetype.code = state.archetypes[Number(row.dataset.index)].code;
+    archetype.name = state.archetypes[Number(row.dataset.index)].name;
+    archetype.crafts = state.archetypes[Number(row.dataset.index)].crafts;
+    archetypes.push(archetype);
+  }
+  try {
+    const body = await api("/api/gen-archetypes", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archetypes }),
+    });
+    state.archetypes = body.archetypes;
+    renderArchetypeTable();
+    setStatus("原型配比已保存", "ok");
+  } catch (err) {
+    setStatus(`保存原型配比失败:${err.message}`, "error");
+  }
+}
+
 function plMode() {
   const picked = document.querySelector('input[name="pl-mode"]:checked');
   return picked ? picked.value : "buckets";
@@ -1441,18 +1524,21 @@ async function plConfirmThemes() {
 async function plBrainstormSubjects(themeId) {
   const run = plRun();
   if (!run) return;
-  setStatus("正在展开主体…", "busy");
+  setStatus("正在按原型展开主体(每原型一次,稍慢)…", "busy");
   try {
-    const result = await api(`/api/pipeline/runs/${run.runId}/subjects/brainstorm`, {
+    const result = await api(`/api/pipeline/runs/${run.runId}/subjects/expand`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ themeId }),
     });
-    state.pipeline.subjectsByTheme[themeId] = result.subjects.map((s) => ({
-      ...s,
-      themeId,
-      master: false,
-    }));
+    // 各原型分组拍平,卡片带原型标签
+    const flat = [];
+    for (const group of result.groups || []) {
+      for (const s of group.subjects) {
+        flat.push({ ...s, themeId, master: false });
+      }
+    }
+    state.pipeline.subjectsByTheme[themeId] = flat;
     renderPipelineSubjects();
     setStatus(
       result.rejected.length
@@ -1510,6 +1596,7 @@ function renderPipelineSubjects() {
           return node;
         }
         const node = el("li", subject.selected === false ? "pick-card" : "pick-card selected");
+        if (subject.archetypeName) node.append(el("p", "card-bucket", subject.archetypeName));
         node.append(el("p", "card-title", subject.name || "(未命名)"));
         if (subject.storyCn) node.append(el("p", "card-cn", subject.storyCn));
         if (subject.promptCn) node.append(el("p", "card-cn", subject.promptCn));
@@ -2319,6 +2406,7 @@ function bind() {
   document.getElementById("pl-start-free").addEventListener("click", plStart);
   document.getElementById("pl-buckets-save").addEventListener("click", saveBuckets);
   document.getElementById("pl-bucket-add").addEventListener("click", addBucket);
+  document.getElementById("pl-archetypes-save").addEventListener("click", saveArchetypes);
   document.getElementById("pl-buckets").addEventListener("input", () => {
     // 输入只改 DOM,先把值同步回 state 再刷新摘要
     for (const row of document.querySelectorAll("#pl-buckets tr")) {

@@ -390,6 +390,91 @@ def confirm_themes(run: dict, themes: list[dict]) -> None:
 # Stage 2:主体展开 + 违禁词过滤
 # ---------------------------------------------------------------------------
 
+# ---- 原型专属展开:四种产物形态,各配各的 prompt 骨架 ----
+
+_ARCHETYPE_PROMPTS = {
+    "text": """地垫主题:{name}({prompt})
+设计 {count} 条英文地垫标语,要求:每条不超过 5 个单词;幽默/温馨/欢迎类;
+避开知名 IP/品牌/名人;不要复杂句式。
+只输出 JSON 数组,每项 {{"phrase": 英文标语原文, "name": 中文说明, "promptCn": 中文一句话}}。
+不要输出其他文字。""",
+    "symbol": """地垫主题:{name}({prompt})
+设计 {count} 个符号款印花主体:单个大图标、粗描边、平涂色块、居中放大、一眼能认出。
+避开知名 IP/品牌/卡通形象;必须 2D 平面效果。
+只输出 JSON 数组,每项 {{"name": 中文主体名, "prompt": 英文主体描述(一个名词短语即可), "promptCn": 中文一句话}}。
+不要输出其他文字。""",
+    "allover": """地垫主题:{name}({prompt})
+设计 {count} 个满铺纹样主题:每个给一组适合四方连续的纹样元素(4-6 个)。
+避开知名 IP/品牌;必须 2D 平面效果。
+只输出 JSON 数组,每项 {{"name": 中文纹样名, "motifs": ["英文纹样元素", ...], "promptCn": 中文一句话}}。
+不要输出其他文字。""",
+    "border": """地垫主题:{name}({prompt})
+设计 {count} 个边框款装饰主题:主题元素的装饰边框,中间留白(可放文字或纯色)。
+避开知名 IP/品牌;必须 2D 平面效果。
+只输出 JSON 数组,每项 {{"name": 中文边框名, "prompt": 英文边框元素描述, "promptCn": 中文一句话}}。
+不要输出其他文字。""",
+}
+
+
+def _normalize_archetype_subjects(archetype: str, data) -> list[dict]:
+    if not isinstance(data, list):
+        return []
+    out = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        prompt_cn = str(item.get("promptCn") or "").strip()
+        if archetype == "text":
+            phrase = str(item.get("phrase") or "").strip()
+            if phrase and name:
+                out.append({"archetype": "text", "phrase": phrase, "name": name, "promptCn": prompt_cn})
+        elif archetype == "allover":
+            motifs = item.get("motifs")
+            motifs = [str(m).strip() for m in motifs if str(m).strip()][:8] if isinstance(motifs, list) else []
+            if name and motifs:
+                out.append({"archetype": "allover", "name": name, "motifs": motifs, "promptCn": prompt_cn})
+        else:  # symbol / border
+            prompt = str(item.get("prompt") or "").strip()
+            if name and prompt:
+                out.append({"archetype": archetype, "name": name, "prompt": prompt, "promptCn": prompt_cn})
+    return out
+
+
+def expand_subjects(
+    provider: ImageProvider,
+    theme: dict,
+    archetype: dict,
+    count: int,
+    blocked_words: tuple[str, ...],
+) -> dict:
+    """按原型展开主体。返回 {"subjects": [...], "rejected": [...], "error": ...}。"""
+    template = _ARCHETYPE_PROMPTS.get(archetype["code"])
+    if template is None:
+        return {"subjects": [], "rejected": [], "error": f"未知原型:{archetype['code']}"}
+    messages = [
+        {
+            "role": "user",
+            "content": template.format(name=theme["name"], prompt=theme["prompt"], count=count),
+        }
+    ]
+    result = image_gen.chat_completion(provider, messages)
+    if not result.ok:
+        return {"subjects": [], "rejected": [], "error": result.error}
+    items = _normalize_archetype_subjects(archetype["code"], image_gen.extract_json(result.content))
+    kept, rejected = [], []
+    for subject in items:
+        text = " ".join(
+            str(subject.get(k) or "") for k in ("name", "prompt", "phrase", "promptCn")
+        ) + " ".join(subject.get("motifs") or [])
+        hits = _hit_blocked(text, blocked_words)
+        if hits:
+            rejected.append({"name": subject["name"], "words": sorted(set(hits))})
+        else:
+            kept.append(subject)
+    return {"subjects": kept[:10], "rejected": rejected}
+
+
 _SUBJECT_PROMPT = """图案主题:{name}({prompt})
 展开成 5-6 个具体印花主体(如角色/场景/纹样),要求:
 避开知名 IP/品牌/卡通形象;所有主体必须 2D 平面效果,英文提示词里严禁 3D/浮雕/立体/写实渲染类词;
@@ -467,11 +552,25 @@ def confirm_subjects(run: dict, subjects: list[dict]) -> None:
     for item in subjects:
         name = str(item.get("name") or "").strip()
         prompt = str(item.get("prompt") or "").strip()
-        if not name or not (prompt or str(item.get("story") or "").strip()):
+        # 原型主体的有效载荷各不相同:符号/边框=prompt,文字=phrase,满铺=motifs,故事=story
+        has_payload = (
+            prompt
+            or str(item.get("story") or "").strip()
+            or str(item.get("phrase") or "").strip()
+            or (isinstance(item.get("motifs"), list) and any(str(m).strip() for m in item["motifs"]))
+        )
+        if not name or not has_payload:
             continue
         props = item.get("props")
         normalized.append(
             {
+                "archetype": str(item.get("archetype") or ""),
+                "phrase": str(item.get("phrase") or "").strip(),
+                "motifs": [str(m).strip() for m in item.get("motifs") or [] if str(m).strip()][:8]
+                if isinstance(item.get("motifs"), list)
+                else [],
+                "variants": int(item.get("variants") or 0),
+                "crafts": [str(c) for c in item.get("crafts") or [] if str(c).strip()],
                 "name": name,
                 "prompt": prompt,
                 "story": str(item.get("story") or "").strip(),
@@ -557,6 +656,47 @@ def _normalize_slots(data: Any, pools: dict | None = None) -> list[dict[str, str
         seen_styles.add(slot["style"])
         slots.append(slot)
     return slots
+
+
+def variant_prompt(subject: dict, index: int, color_pool: list[tuple[str, str]] | None = None) -> str:
+    """原型内第 index 个变体的 prompt(1 起)。
+
+    文字款轮字体库;其余原型轮 archetype.crafts 工艺子集;色彩从色彩池轮转。
+    """
+
+    archetype = subject.get("archetype") or "symbol"
+    crafts = subject.get("crafts") or []
+    craft = crafts[(index - 1) % len(crafts)] if crafts else image_gen.STYLE_MODIFIERS[1]
+    colors = [en for en, _ in (color_pool or [])] or image_gen.COLOR_MODIFIERS
+    color = colors[(index - 1) % len(colors)]
+
+    if archetype == "text":
+        fonts = [en for en, _ in DEFAULT_FONTS]
+        font = fonts[(index - 1) % len(fonts)]
+        return (
+            f'the words "{subject["phrase"]}" in {font}, '
+            f"small thematic decoration, flat vector, high contrast, "
+            f"text fills 60% of canvas, minimal illustration, "
+            f"{image_gen.FLAT_2D_MODIFIER}, {image_gen.NO_WHITE_BG_MODIFIER}"
+        )
+    if archetype == "allover":
+        motifs = ", ".join(subject.get("motifs") or [subject.get("prompt") or subject["name"]])
+        return (
+            f"seamless repeating pattern of {motifs}, medium density, even spacing, "
+            f"{craft}, {color}, {image_gen.FLAT_2D_MODIFIER}, {image_gen.NO_WHITE_BG_MODIFIER}"
+        )
+    if archetype == "border":
+        return (
+            f"decorative {subject['prompt']} border frame around an empty solid-color center, "
+            f"center kept clean for text, {craft}, {color}, "
+            f"{image_gen.FLAT_2D_MODIFIER}, {image_gen.NO_WHITE_BG_MODIFIER}"
+        )
+    # symbol(默认)
+    return (
+        f"{subject['prompt']}, single bold icon, thick outlines, flat color blocks, "
+        f"centered, subject fills 60% of canvas, no background clutter, "
+        f"{craft}, {color}, {image_gen.FLAT_2D_MODIFIER}, {image_gen.NO_WHITE_BG_MODIFIER}"
+    )
 
 
 def slot_prompt(subject: dict, slot: dict[str, str]) -> str:
@@ -659,16 +799,26 @@ def run_mass(
         if run.get("stopRequested"):
             break
         slots_state = subject.setdefault("slots", {})
+        # 原型主体:变体数与工艺来自主体快照;老主体:沿用全局槽位
+        if subject.get("archetype"):
+            subject_slots = [
+                {"variant": i} for i in range(1, int(subject.get("variants") or 4) + 1)
+            ]
+        else:
+            subject_slots = slots
         ref_b64: str | None = None
         if subject.get("master") and "1" in slots_state and slots_state["1"].get("status") == "ok":
             ref_b64 = _master_ref_b64(gen_root, run, subject)
-        for index, slot in enumerate(slots, 1):
+        for index, slot in enumerate(subject_slots, 1):
             if run.get("stopRequested"):
                 break
             key = str(index)
             if slots_state.get(key, {}).get("status") == "ok":
                 continue  # 断点续跑:已完成的槽不重做
-            prompt = slot_prompt(subject, slot)
+            if subject.get("archetype"):
+                prompt = variant_prompt(subject, index)
+            else:
+                prompt = slot_prompt(subject, slot)
             result = generate(prompt, ref_b64) if ref_b64 and index > 1 else generate(prompt)
             record: dict[str, Any] = {
                 "pipeline": run["runId"],
@@ -709,7 +859,9 @@ def run_mass(
             save(run)  # 每张落盘一次,中断不丢进度
             time.sleep(interval_s)
 
-    total = len(run["subjects"]) * len(slots)
+    total = sum(
+        int(s.get("variants") or 0) or len(slots) for s in run["subjects"]
+    )
     done = sum(
         1 for s in run["subjects"] for slot in s["slots"].values() if slot.get("status") == "ok"
     )
